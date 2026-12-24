@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { GameError, createGame, joinGame, play, viewGame } from '../src/game.js'
+import { GameError, createGame, ensureFamily, joinGame, play, viewGame } from '../src/game.js'
 
 const names = ['Ava', 'Ben', 'Cat', 'Drew', 'Eli']
 
@@ -37,6 +37,9 @@ function voteAll(game, ids, target, online, story = (id) => `story-${id}`) {
 }
 
 function assertPublicShape(state, game, online) {
+  assert.ok(Number.isInteger(state.family) && state.family >= 1 && state.family <= 16)
+  assert.equal(state.family, game.family)
+  assert.equal(Object.hasOwn(state, 'familyDeck'), false)
   assert.equal(state.phase, game.phase)
   assert.equal(state.round, game.round)
   assert.equal(state.judge, game.judge)
@@ -64,6 +67,10 @@ function assertPublicShape(state, game, online) {
   assert.ok(!Object.hasOwn(state, 'votes'))
 }
 
+function family(game, me, online) {
+  return viewGame(game, me, online).family
+}
+
 test('starts a room in a lobby and exposes the public state shape', () => {
   const { game, online } = room(0)
 
@@ -77,6 +84,58 @@ test('starts a room in a lobby and exposes the public state shape', () => {
   assert.equal(state.mine, null)
   assert.deepEqual(state.voted, [])
   assert.deepEqual(state.results, [])
+})
+
+test('shares a nonrepeating family illustration deck across viewers and reconnects', () => {
+  const { game, ids, online } = room()
+  const seen = [family(game, 'host', online)]
+
+  assert.equal(seen[0], family(game, ids[1], online))
+  start(game, ids, online)
+  seen.push(family(game, ids[0], online))
+  assert.notEqual(seen[1], seen[0])
+
+  const withoutBen = new Set(online)
+  withoutBen.delete(ids[1])
+  assert.equal(family(game, 'host', withoutBen), family(game, ids[1], online))
+
+  for (let round = 1; round <= 14; round++) {
+    const judge = game.judge
+    open(game, judge, `Card ${round}`, online)
+    voteAll(game, ids, ids[(round - 1) % ids.length], online)
+    act(game, judge, 'reveal', {}, online)
+    act(game, judge, 'done', {}, online)
+    seen.push(family(game, ids[round % ids.length], online))
+  }
+
+  assert.equal(new Set(seen).size, 16)
+  const previous = seen.at(-1)
+  const judge = game.judge
+  open(game, judge, 'Card 15', online)
+  voteAll(game, ids, ids[2], online)
+  act(game, judge, 'reveal', {}, online)
+  act(game, judge, 'done', {}, online)
+  assert.notEqual(family(game, 'host', online), previous)
+})
+
+test('hydrates one stable family illustration for legacy rooms', () => {
+  const { game, ids, online } = room()
+  delete game.family
+  delete game.familyDeck
+
+  assert.equal(ensureFamily(game), true)
+  const first = viewGame(game, 'host', online)
+  const reloaded = structuredClone(game)
+  assert.equal(ensureFamily(reloaded), false)
+  assert.deepEqual(reloaded.familyDeck, game.familyDeck)
+  const again = viewGame(reloaded, 'host', online)
+  const player = viewGame(reloaded, ids[0], online)
+
+  assert.ok(Number.isInteger(first.family) && first.family >= 1 && first.family <= 16)
+  assert.equal(again.family, first.family)
+  assert.equal(player.family, first.family)
+  assert.equal(Object.hasOwn(first, 'familyDeck'), false)
+  assert.ok(Array.isArray(game.familyDeck))
 })
 
 test('keeps votes private, rejects non-judges, and rejects stale rounds', () => {
@@ -242,6 +301,9 @@ test('finishes when a player reaches seven cards and resets to a fresh lobby', (
   assertPublicShape(finished, game, online)
   assert.equal(finished.players.find((player) => player.id === winner).score, 7)
 
+  const familyBeforeReset = finished.family
+  const remainingFamilyDeck = [...game.familyDeck]
+
   act(game, 'host', 'reset', {}, online)
   assert.equal(game.phase, 'lobby')
   assert.equal(game.round, 1)
@@ -250,6 +312,12 @@ test('finishes when a player reaches seven cards and resets to a fresh lobby', (
   assert.ok(game.players.every((player) => player.score === 0))
   assert.deepEqual(game.extras, [])
   assert.deepEqual(viewGame(game, 'host', online).voted, [])
+  assert.equal(family(game, 'host', online), remainingFamilyDeck[0])
+  assert.notEqual(game.family, familyBeforeReset)
+  assert.deepEqual(game.familyDeck, remainingFamilyDeck.slice(1))
+
+  start(game, ids, online)
+  assert.equal(family(game, 'host', online), remainingFamilyDeck[1])
 })
 
 test('only the host can start with three connected players and join order is authoritative', () => {

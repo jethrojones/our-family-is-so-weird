@@ -248,6 +248,15 @@ em {
   max-width: 340px;
   margin: 1.35rem auto;
 }
+.round .family-art {
+  max-width: 900px;
+  max-height: min(44svh, 600px);
+  object-fit: contain;
+}
+.round .progress ~ .family-art {
+  max-height: 29svh;
+  margin-block: 0.7rem;
+}
 .solo h1,
 .round h1 {
   font-size: clamp(2rem, 4.25vw, 3.6rem);
@@ -658,6 +667,12 @@ dialog p {
   }
   .round .primary {
     margin-top: 0.6rem;
+  }
+  .round .family-art {
+    max-height: 42svh;
+  }
+  .round .progress ~ .family-art {
+    max-height: 20svh;
   }
   .solo,
   .table {

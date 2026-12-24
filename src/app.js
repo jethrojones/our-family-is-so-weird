@@ -53,6 +53,17 @@ const portrait = (sizes = '340px', alt = '') =>
     sizes="${sizes}"
     alt="${alt}"
   />`
+const familyPortrait = () => {
+  const family = Number(state?.family)
+  if (!Number.isInteger(family) || family < 1 || family > 16) return portrait()
+  return `<img
+    class="portrait family-art"
+    src="/families/${String(family).padStart(2, '0')}.webp"
+    width="900"
+    height="600"
+    alt=""
+  />`
+}
 const homePortrait = portrait(
   '(max-width: 730px) 94vw, (max-width: 1600px) 50vw, 780px',
   'A laughing family points at a deadpan terrier in pink sunglasses.',
@@ -102,7 +113,7 @@ function lobby() {
     return `<section class="solo">${title('Room ' + code, 'You’re in, ' + name(state.me) + '!')}
     <p>You’ll take turns judging in the order you join.</p>
     <div class="roster">${state.players.map((p) => `<span>${badge(p)} ${esc(p.name)}</span>`).join('')}</div>
-    <p class="hint">${count < 3 ? 'Waiting for ' + (3 - count) + ' more to play.' : 'Waiting for the host to start.'}</p>${portrait()}</section>`
+    <p class="hint">${count < 3 ? 'Waiting for ' + (3 - count) + ' more to play.' : 'Waiting for the host to start.'}</p>${familyPortrait()}</section>`
   const rows = state.players
     .map((p, i) => {
       const id = p.id
@@ -118,7 +129,7 @@ function lobby() {
   </div>
   <div class="seats">${title('Shared screen', 'Who’s in? <small>' + count + '</small>')}
   <p>Everyone playing scans with their own phone, including the host.</p>
-  ${count ? `<p class="hint">Judges rotate automatically in join order.</p><ul class="order">${rows}</ul>` : portrait()}
+  ${count ? `<p class="hint">Judges rotate automatically in join order.</p><ul class="order">${rows}</ul>` : familyPortrait()}
   ${action('start', count < 3 ? `Waiting for ${3 - count} more` : 'Start the game ' + buttonArrow, count < 3 || state.players.some((p) => !p.online) ? 'disabled' : '')}
   ${count >= 3 && state.players.some((p) => !p.online) ? '<p>Waiting for offline players. Remove them to start without them.</p>' : ''}</div></section>`
 }
@@ -137,12 +148,12 @@ function roundTitle() {
 }
 function ready() {
   if (!mine())
-    return `${title(roundTitle(), name(state.judge) + ' draws a card.')}<p class="lead">Listen up. Voting opens when the judge is ready.</p>${portrait()}`
+    return `${title(roundTitle(), name(state.judge) + ' draws a card.')}<p class="lead">Listen up. Voting opens when the judge is ready.</p>${familyPortrait()}`
   return `${title(roundTitle(), 'Read a card aloud.')}
   <form id="openForm"><label for="prompt">Card nickname <small>Optional</small></label>
   <input id="prompt" autocomplete="off" maxlength="100" placeholder="e.g. The midnight snack" value="${esc(drafts.prompt)}">
   <p class="hint">Add a few words to remember it at the end.</p>
-  <button data-testid="open" class="primary">Open voting ${buttonArrow}</button></form>`
+  <button data-testid="open" class="primary">Open voting ${buttonArrow}</button></form>${familyPortrait()}`
 }
 function progress() {
   const n = state.voted.length
@@ -171,11 +182,13 @@ function ballot() {
     <button data-testid="vote" class="primary" ${selected ? '' : 'disabled'}>${state.mine ? 'Update vote' : 'Lock in my vote'} ${buttonArrow}</button></form>`
 }
 function voting() {
+  const showFamilyArt = isHost() || (!mine() && Boolean(state.mine) && !editing)
   return `${title(roundTitle(), esc(state.prompt) || 'Who gets the card?')}
     ${isHost() ? '<p class="lead">Pick a name on your phone. Keep it secret!</p>' : ballot()}
     ${progress()}
     ${mine() && state.mine && !editing ? action('reveal', state.voted.length === state.players.length ? 'Reveal the votes ' + buttonArrow : 'Reveal early', '', 'primary') : ''}
-    ${!mine() && state.voted.length === state.players.length ? `<p>${name(state.judge)} can reveal the votes now.</p>` : ''}`
+    ${!mine() && state.voted.length === state.players.length ? `<p>${name(state.judge)} can reveal the votes now.</p>` : ''}
+    ${showFamilyArt ? familyPortrait() : ''}`
 }
 function tie() {
   const top = Math.max(...state.results.map((r) => r.count))

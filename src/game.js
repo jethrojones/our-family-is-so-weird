@@ -1,5 +1,6 @@
 // Pure room rules. Only viewGame's per-recipient projections are sent to browsers.
 export class GameError extends Error {}
+const familyCount = 16
 const requireRule = (ok, msg = 'That action isn’t available right now.') => {
   if (!ok) throw new GameError(msg)
 }
@@ -13,6 +14,45 @@ function clean(value, limit, optional = false) {
   return t
 }
 const everyone = (g) => [...g.players, ...g.extras]
+const isFamily = (family) => Number.isInteger(family) && family >= 1 && family <= familyCount
+function shuffledFamilies() {
+  const deck = Array.from({ length: familyCount }, (_, index) => index + 1)
+  for (let index = deck.length - 1; index > 0; index--) {
+    const random = new Uint32Array(1)
+    crypto.getRandomValues(random)
+    const swap = random[0] % (index + 1)
+    ;[deck[index], deck[swap]] = [deck[swap], deck[index]]
+  }
+  return deck
+}
+function isFamilyDeck(deck, family) {
+  return (
+    Array.isArray(deck) &&
+    deck.length < familyCount &&
+    deck.every(isFamily) &&
+    new Set(deck).size === deck.length &&
+    !deck.includes(family)
+  )
+}
+export function ensureFamily(g) {
+  if (!isFamily(g.family)) {
+    const deck = shuffledFamilies()
+    g.family = deck.shift()
+    g.familyDeck = deck
+  } else if (!isFamilyDeck(g.familyDeck, g.family)) {
+    g.familyDeck = shuffledFamilies().filter((family) => family !== g.family)
+  } else return false
+  return true
+}
+function nextFamily(g) {
+  ensureFamily(g)
+  if (!g.familyDeck.length) {
+    g.familyDeck = shuffledFamilies()
+    if (g.familyDeck[0] === g.family)
+      [g.familyDeck[0], g.familyDeck[1]] = [g.familyDeck[1], g.familyDeck[0]]
+  }
+  g.family = g.familyDeck.shift()
+}
 function person(g, raw) {
   const name = clean(raw, 24)
   const fold = (x) => x.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')
@@ -20,7 +60,7 @@ function person(g, raw) {
   return { id: crypto.randomUUID(), name, score: 0 }
 }
 export function createGame(code) {
-  return {
+  const game = {
     code,
     phase: 'lobby',
     round: 1,
@@ -33,6 +73,8 @@ export function createGame(code) {
     winner: null,
     spotlight: null,
   }
+  ensureFamily(game)
+  return game
 }
 export function joinGame(g, name) {
   requireRule(g.phase === 'lobby', 'The game has started. Join the next game.')
@@ -82,6 +124,7 @@ function advance(g, online) {
   g.round++
   g.prompt = ''
   g.winner = null
+  nextFamily(g)
   g.phase = 'ready'
 }
 export function play(g, actor, msg, online) {
@@ -104,6 +147,7 @@ export function play(g, actor, msg, online) {
         'Wait for everyone to connect or remove offline players.',
       )
       g.judge = g.players[0].id
+      nextFamily(g)
       g.phase = 'ready'
       break
     }
@@ -157,7 +201,13 @@ export function play(g, actor, msg, online) {
       break
     case 'reset':
       requireRule(host && phase === 'finished')
-      Object.assign(g, createGame(g.code), { players: g.players.map((p) => ({ ...p, score: 0 })) })
+      ensureFamily(g)
+      Object.assign(g, createGame(g.code), {
+        players: g.players.map((p) => ({ ...p, score: 0 })),
+        family: g.family,
+        familyDeck: g.familyDeck,
+      })
+      nextFamily(g)
       break
     default:
       throw new GameError('Unknown action.')
@@ -165,7 +215,7 @@ export function play(g, actor, msg, online) {
 }
 export function viewGame(g, me, online) {
   requireRule(me === 'host' || g.players.some((p) => p.id === me))
-  const { code, phase, round, players, extras, judge, prompt, winner, history, spotlight } = g
+  const { code, phase, round, players, extras, judge, prompt, winner, history, spotlight, family } = g
   const results =
     phase === 'reveal'
       ? count(g)
@@ -175,6 +225,7 @@ export function viewGame(g, me, online) {
   return {
     type: 'state',
     code,
+    family,
     phase,
     round,
     me,

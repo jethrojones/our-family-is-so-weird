@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import { createGame, joinGame, play, viewGame, GameError } from './game.js'
+import { createGame, ensureFamily, joinGame, play, viewGame, GameError } from './game.js'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (x) => alphabet[x % 32]).join('')
@@ -95,6 +95,8 @@ export class Room extends DurableObject {
     this.store = ctx.storage
     ctx.blockConcurrencyWhile(async () => {
       this.data = await this.store.get('room')
+      // Upgrade active rooms once without extending their original expiry.
+      if (this.active() && ensureFamily(this.data.game)) await this.store.put('room', this.data)
     })
   }
   sockets() {
