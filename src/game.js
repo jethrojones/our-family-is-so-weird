@@ -59,15 +59,26 @@ function award(g, id) {
   g.history.push({ round: g.round, prompt: g.prompt, winner: id })
   g.phase = 'reveal'
 }
-function advance(g) {
+const gameWon = (g) => g.players.some((p) => p.score >= 7)
+function nextJudge(g, online) {
+  if (gameWon(g)) return null
+  const current = g.players.findIndex((p) => p.id === g.judge)
+  for (let offset = 1; offset <= g.players.length; offset++) {
+    const candidate = g.players[(current + offset) % g.players.length]
+    if (online.has(candidate.id)) return candidate.id
+  }
+  return null
+}
+function advance(g, online) {
+  const next = nextJudge(g, online)
+  if (!next && !gameWon(g)) throw new GameError('Wait for a player to reconnect before passing the turn.')
   g.votes = {}
   g.spotlight = null
-  if (g.players.some((p) => p.score >= 7)) {
+  if (!next) {
     g.phase = 'finished'
     return
   }
-  const next = (g.players.findIndex((p) => p.id === g.judge) + 1) % g.players.length
-  g.judge = g.players[next].id
+  g.judge = next
   g.round++
   g.prompt = ''
   g.winner = null
@@ -87,17 +98,12 @@ export function play(g, actor, msg, online) {
       break
     case 'start': {
       requireRule(host && phase === 'lobby')
-      const ids = msg.order
+      requireRule(g.players.length >= 3, 'You need at least three players.')
       requireRule(
-        Array.isArray(ids) &&
-          ids.length === g.players.length &&
-          ids.length >= 3 &&
-          new Set(ids).size === ids.length &&
-          g.players.every((p) => ids.includes(p.id) && online.has(p.id)),
-        'Check the seating order and make sure everyone is connected.',
+        g.players.every((p) => online.has(p.id)),
+        'Wait for everyone to connect or remove offline players.',
       )
-      g.players = ids.map((id) => g.players.find((p) => p.id === id))
-      g.judge = ids[0]
+      g.judge = g.players[0].id
       g.phase = 'ready'
       break
     }
@@ -140,14 +146,14 @@ export function play(g, actor, msg, online) {
       break
     case 'done':
       requireRule(judge && phase === 'reveal')
-      advance(g)
+      advance(g, online)
       break
     case 'pass':
       requireRule(
         host && phase !== 'lobby' && phase !== 'finished' && !online.has(g.judge),
         'The judge is still connected.',
       )
-      advance(g)
+      advance(g, online)
       break
     case 'reset':
       requireRule(host && phase === 'finished')
@@ -175,6 +181,7 @@ export function viewGame(g, me, online) {
     players: players.map((p) => ({ ...p, online: online.has(p.id) })),
     extras,
     judge,
+    nextJudge: phase === 'reveal' ? nextJudge(g, online) : null,
     prompt,
     voted: Object.keys(g.votes),
     mine: g.votes[me] ?? null,

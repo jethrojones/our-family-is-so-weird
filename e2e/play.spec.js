@@ -104,6 +104,12 @@ test('host and three phones can complete two rounds', async ({ browser, baseURL 
     }
 
     const [judge, ben, cat] = phones
+    await expect(host.getByTestId('start')).toBeEnabled()
+    await expect(host.locator('[data-action="up"], [data-action="down"]')).toHaveCount(0)
+    await expect(host.getByTestId('remove')).toHaveCount(3)
+    await expect(host.locator('li').filter({ hasText: 'Ava' })).toContainText('First judge')
+    await expect(host.locator('#game')).not.toContainText(/youngest|seating order/i)
+    await expect(ben.page.locator('#game')).not.toContainText(/youngest|seating order/i)
     await host.getByTestId('start').click()
 
     // A reload during the waiting state exercises the phone's room reconnect path.
@@ -139,6 +145,8 @@ test('host and three phones can complete two rounds', async ({ browser, baseURL 
       await expect(host.locator('blockquote').filter({ hasText: story })).toBeVisible()
     }
 
+    await expect(host.getByText(/Next judge.*Ben/i)).toBeVisible()
+    await expect(ben.page.getByText(/You.re the next judge/i)).toBeVisible()
     await judge.page.getByTestId('spotlight').first().click()
     await expect(host.locator('.feature blockquote')).toHaveCount(1)
     await judge.page.getByRole('button', { name: 'Show all stories' }).click()
@@ -152,7 +160,7 @@ test('host and three phones can complete two rounds', async ({ browser, baseURL 
     await expect(judge.page.getByTestId('done')).toBeEnabled()
     await judge.page.getByTestId('done').click()
 
-    // Turns advance in seating order: Ben is the next judge.
+    // The app gives the second player to join the next turn.
     await expect(ben.page.getByTestId('open')).toBeVisible()
     await fillOptional(ben.page, '#prompt', 'SECOND_ROUND_TIE_PROMPT')
     await ben.page.getByTestId('open').click()
@@ -175,6 +183,13 @@ test('host and three phones can complete two rounds', async ({ browser, baseURL 
     for (const story of Object.values(secondRoundStories)) {
       await expect(host.locator('blockquote').filter({ hasText: story })).toBeVisible()
     }
+    await expect(host.getByText(/Next judge.*Cat/i)).toBeVisible()
+    // If the next phone disconnects, the preview and actual handoff should agree.
+    await cat.page.close()
+    await expect(host.getByText(/Next judge.*Ava/i)).toBeVisible()
+    await expect(judge.page.getByText(/You.re the next judge/i)).toBeVisible()
+    await ben.page.getByTestId('done').click()
+    await expect(judge.page.getByTestId('open')).toBeVisible()
     expect(dialogs).toEqual([])
   } finally {
     await Promise.all(contexts.map((context) => context.close()))

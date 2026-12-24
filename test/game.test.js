@@ -21,7 +21,8 @@ function act(game, actor, type, fields = {}, online) {
 }
 
 function start(game, ids, online) {
-  act(game, 'host', 'start', { order: ids }, online)
+  act(game, 'host', 'start', {}, online)
+  assert.equal(game.judge, ids[0])
   assert.equal(game.phase, 'ready')
   assert.equal(game.round, 1)
 }
@@ -221,6 +222,7 @@ test('finishes when a player reaches seven cards and resets to a fresh lobby', (
     voteAll(game, ids, winner, online, (id) => `round-${card}-${id}`)
     act(game, judge, 'reveal', {}, online)
     assert.equal(game.winner, winner)
+    assert.equal(viewGame(game, 'host', online).nextJudge, card === 7 ? null : ids[card % ids.length])
     act(game, judge, 'done', {}, online)
 
     assert.equal(game.players.find((player) => player.id === winner).score, card)
@@ -248,4 +250,35 @@ test('finishes when a player reaches seven cards and resets to a fresh lobby', (
   assert.ok(game.players.every((player) => player.score === 0))
   assert.deepEqual(game.extras, [])
   assert.deepEqual(viewGame(game, 'host', online).voted, [])
+})
+
+test('only the host can start with three connected players and join order is authoritative', () => {
+  const { game, ids, online } = room(2)
+  assert.throws(() => act(game, 'host', 'start', {}, online), GameError)
+  const third = joinGame(game, 'Cat')
+  assert.throws(() => act(game, 'host', 'start', {}, online), GameError)
+  online.add(third)
+  assert.throws(() => act(game, third, 'start', {}, online), GameError)
+  act(game, 'host', 'start', { order: [third, ids[1], ids[0]] }, online)
+  assert.equal(game.judge, ids[0])
+  assert.equal(viewGame(game, third, online).nextJudge, null)
+})
+
+test('rotation skips offline players, preserves their place, and handles an empty room', () => {
+  const { game, ids, online } = room()
+  const [first, second, third] = ids
+  start(game, ids, online)
+  open(game, first, 'Family lore', online)
+  voteAll(game, ids, third, online)
+  act(game, first, 'reveal', {}, online)
+  online.delete(second)
+  assert.equal(viewGame(game, first, online).nextJudge, third)
+  act(game, first, 'done', {}, online)
+  assert.equal(game.judge, third)
+  online.clear()
+  assert.throws(() => act(game, 'host', 'pass', {}, online), GameError)
+  assert.equal(game.judge, third)
+  online.add(second)
+  act(game, 'host', 'pass', {}, online)
+  assert.equal(game.judge, second)
 })

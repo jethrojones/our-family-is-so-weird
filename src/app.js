@@ -21,8 +21,7 @@ let socket,
   lastError,
   alertTimer,
   busy = false
-let order = [],
-  selected = '',
+let selected = '',
   editing = false,
   adding = false,
   qr = '',
@@ -101,17 +100,13 @@ function lobby() {
   const count = state.players.length
   if (!isHost())
     return `<section class="solo">${title('Room ' + code, 'You’re in, ' + name(state.me) + '!')}
-    <p>Watch the shared screen. The youngest player goes first.</p>
+    <p>You’ll take turns judging in the order you join.</p>
     <div class="roster">${state.players.map((p) => `<span>${badge(p)} ${esc(p.name)}</span>`).join('')}</div>
     <p class="hint">${count < 3 ? 'Waiting for ' + (3 - count) + ' more to play.' : 'Waiting for the host to start.'}</p>${portrait()}</section>`
-  order = order.filter((id) => who(id))
-  for (const p of state.players) if (!order.includes(p.id)) order.push(p.id)
-  const rows = order
-    .map((id, i) => {
-      const p = who(id)
+  const rows = state.players
+    .map((p, i) => {
+      const id = p.id
       return `<li id="seat-${id}">${badge(p)}<span class="seat">${name(id)}<small>${!p.online ? 'Offline' : i === 0 ? 'First judge' : ''}</small></span>
-    ${action('up', '↑', `data-id="${id}" aria-label="Move ${name(id)} up" ${i === 0 ? 'disabled' : ''}`, 'mini')}
-    ${action('down', '↓', `data-id="${id}" aria-label="Move ${name(id)} down" ${i === count - 1 ? 'disabled' : ''}`, 'mini')}
     ${action('remove', '×', `data-id="${id}" aria-label="Remove ${name(id)}"`, 'mini')}</li>`
     })
     .join('')
@@ -123,7 +118,7 @@ function lobby() {
   </div>
   <div class="seats">${title('Shared screen', 'Who’s in? <small>' + count + '</small>')}
   <p>Everyone playing scans with their own phone, including the host.</p>
-  ${count ? `<p class="hint">Youngest first, then go left around the table. Use the arrows to sort.</p><ul class="order">${rows}</ul>` : portrait()}
+  ${count ? `<p class="hint">Judges rotate automatically in join order.</p><ul class="order">${rows}</ul>` : portrait()}
   ${action('start', count < 3 ? `Waiting for ${3 - count} more` : 'Start the game ' + buttonArrow, count < 3 || state.players.some((p) => !p.online) ? 'disabled' : '')}
   ${count >= 3 && state.players.some((p) => !p.online) ? '<p>Waiting for offline players. Remove them to start without them.</p>' : ''}</div></section>`
 }
@@ -211,12 +206,16 @@ function reveal() {
     ${win && !r.stories.length ? '<p>Who’s got a story about this one?</p>' : ''}
     </article>`
   const rest = state.results.filter((r) => r.id !== state.winner && r.count)
+  const upNext = state.nextJudge
+    ? `<p class="next-judge">${state.nextJudge === state.me ? 'You’re the next judge!' : 'Next judge · ' + name(state.nextJudge)}</p>`
+    : ''
   return `${title('Round ' + state.round + ' &nbsp; / &nbsp; ' + (esc(state.prompt) || 'The reveal'), 'The card goes to…')}
     ${block(
       state.results.find((r) => r.id === state.winner),
       true,
     )}
     ${rest.length ? `<h3>Runners-up</h3>${rest.map((r) => block(r, false)).join('')}` : ''}
+    ${upNext}
     ${mine() ? action('done', 'Done ' + buttonArrow) : `<p class="hint">${name(state.judge)} taps Done when the stories run out.</p>`}`
 }
 function finished() {
@@ -402,19 +401,8 @@ $('game').addEventListener('click', async (e) => {
         window.prompt('Copy this link', joinLink)
       }
       break
-    case 'up':
-    case 'down': {
-      const i = order.indexOf(id),
-        j = i + (a === 'up' ? -1 : 1)
-      if (i >= 0 && j >= 0 && j < order.length) [order[i], order[j]] = [order[j], order[i]]
-      render()
-      break
-    }
     case 'remove':
       if (confirm('Remove ' + who(id).name + ' from this room?')) send(a, { id })
-      break
-    case 'start':
-      send(a, { order })
       break
     case 'add':
       adding = true
@@ -448,6 +436,7 @@ $('game').addEventListener('click', async (e) => {
     case 'choose':
       send(a, { id })
       break
+    case 'start':
     case 'done':
       send(a)
       break

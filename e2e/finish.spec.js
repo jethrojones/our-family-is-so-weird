@@ -16,7 +16,8 @@ test('an extra relative, split votes, a win at seven and a fresh lobby', async (
     await host.getByTestId('host').click()
     const code = (await host.getByTestId('room-code').innerText()).trim()
     const players = []
-    for (const person of ['Jo', 'Max', 'Kit']) {
+    const names = ['Jo', 'Max', 'Kit']
+    for (const person of names) {
       const p = await open('/?join=' + code, { width: 360, height: 780 })
       players.push(p)
       await p.locator('#name').fill(person)
@@ -47,6 +48,9 @@ test('an extra relative, split votes, a win at seven and a fresh lobby', async (
       await judge.getByTestId('reveal').click()
       await expect(host.locator('.winner h2')).toHaveText(winner)
       if (!i) await expect(host.locator('.runner')).toContainText('The runner-up story')
+      const preview = host.getByText(/Next judge/i)
+      if (i < 7) await expect(preview).toContainText(names[(i + 1) % names.length])
+      else await expect(preview).toHaveCount(0)
       await judge.getByTestId('done').click()
     }
     await expect(host.locator('h1')).toContainText('Kit wins')
