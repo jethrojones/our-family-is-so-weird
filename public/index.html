@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#fff5df" />
+    <meta name="robots" content="noindex,nofollow" />
+    <title>Our Family Is So Weird • The family voting game</title>
+    <link rel="icon" href="/icon.svg" />
+    <link rel="preload" href="/fredoka.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/"><img src="/icon.svg" width="38" height="38" alt="" />Our Family Is So Weird</a>
+      <div class="tools">
+        <button id="screen" hidden>Full screen</button><button id="help">How to play</button>
+      </div>
+    </header>
+    <main id="game">
+      <p role="status">Setting the table…</p>
+      <noscript>Please enable JavaScript to play.</noscript>
+    </main>
+    <dialog id="rules">
+      <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+      <h2>How to play</h2>
+      <ol>
+        <li>
+          Open a room on the shared screen. Mirror it to the TV with AirPlay or prop up an iPad. Everyone
+          playing needs a phone, including the host.
+        </li>
+        <li>Scan the room code. Put at least three players in seating order, youngest first, going left.</li>
+        <li>
+          The judge reads a card from your deck. Everyone, even the judge, votes privately. Pick yourself,
+          another player, or add a relative who isn’t here. A story is optional.
+        </li>
+        <li>
+          The most votes wins the card. The judge breaks ties. Read the stories out loud and give the card to
+          the winner.
+        </li>
+        <li>
+          Tap Done to pass the turn. First player to seven cards wins. Read back the piles, including the
+          separate ones for absent relatives.
+        </li>
+      </ol>
+      <p>
+        Use nicknames. Keep the room code within your group. Stories are shared with the whole room at reveal.
+        Rooms expire after six hours of inactivity.
+      </p>
+    </dialog>
+    <div id="alert" role="alert" hidden></div>
+  </body>
+</html>

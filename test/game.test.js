@@ -1,0 +1,251 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { GameError, createGame, joinGame, play, viewGame } from '../src/game.js'
+
+const names = ['Ava', 'Ben', 'Cat', 'Drew', 'Eli']
+
+function room(count = 3) {
+  const game = createGame('ABC234')
+  const ids = names.slice(0, count).map((name) => joinGame(game, name))
+  const online = new Set(ids)
+  return { game, ids, online }
+}
+
+function message(game, type, fields = {}) {
+  return { type, round: game.round, ...fields }
+}
+
+function act(game, actor, type, fields = {}, online) {
+  return play(game, actor, message(game, type, fields), online)
+}
+
+function start(game, ids, online) {
+  act(game, 'host', 'start', { order: ids }, online)
+  assert.equal(game.phase, 'ready')
+  assert.equal(game.round, 1)
+}
+
+function open(game, judge, prompt = 'The family card', online) {
+  act(game, judge, 'open', { prompt }, online)
+  assert.equal(game.phase, 'voting')
+}
+
+function voteAll(game, ids, target, online, story = (id) => `story-${id}`) {
+  for (const id of ids) act(game, id, 'vote', { target, story: story(id) }, online)
+}
+
+function assertPublicShape(state, game, online) {
+  assert.equal(state.phase, game.phase)
+  assert.equal(state.round, game.round)
+  assert.equal(state.judge, game.judge)
+  assert.equal(state.winner, game.winner)
+  assert.deepEqual(
+    state.players,
+    game.players.map((player) => ({
+      id: player.id,
+      name: player.name,
+      score: player.score,
+      online: online.has(player.id),
+    })),
+  )
+  assert.deepEqual(
+    state.extras,
+    game.extras.map((player) => ({
+      id: player.id,
+      name: player.name,
+      score: player.score,
+      online: false,
+    })),
+  )
+  assert.ok(Array.isArray(state.voted))
+  assert.ok(Array.isArray(state.results))
+  assert.ok(!Object.hasOwn(state, 'votes'))
+}
+
+test('starts a room in a lobby and exposes the public state shape', () => {
+  const { game, online } = room(0)
+
+  assert.equal(game.phase, 'lobby')
+  assert.equal(game.round, 1)
+  const state = viewGame(game, 'host', online)
+
+  assertPublicShape(state, game, online)
+  assert.deepEqual(state.players, [])
+  assert.deepEqual(state.extras, [])
+  assert.equal(state.mine, null)
+  assert.deepEqual(state.voted, [])
+  assert.deepEqual(state.results, [])
+})
+
+test('keeps votes private, rejects non-judges, and rejects stale rounds', () => {
+  const { game, ids, online } = room()
+  start(game, ids, online)
+
+  assert.throws(
+    () => play(game, ids[1], message(game, 'open', { prompt: 'Not your turn' }), online),
+    GameError,
+  )
+  assert.throws(
+    () => play(game, ids[0], { type: 'open', round: game.round - 1, prompt: 'Old card' }, online),
+    GameError,
+  )
+
+  open(game, ids[0], 'The midnight snack', online)
+  act(game, ids[0], 'vote', { target: ids[1], story: 'Ava saw it' }, online)
+
+  const benView = viewGame(game, ids[1], online)
+  assertPublicShape(benView, game, online)
+  assert.deepEqual(benView.voted, [ids[0]])
+  assert.equal(benView.mine, null)
+  assert.deepEqual(benView.results, [])
+  assert.equal(JSON.stringify(benView).includes('Ava saw it'), false)
+  assert.equal(Object.hasOwn(benView, 'votes'), false)
+
+  assert.throws(
+    () => play(game, ids[1], { type: 'vote', round: game.round - 1, target: ids[2], story: '' }, online),
+    GameError,
+  )
+  act(game, ids[1], 'vote', { target: ids[1], story: 'Ben saw it' }, online)
+  act(game, ids[2], 'vote', { target: ids[1], story: 'Cat saw it' }, online)
+
+  const judgeView = viewGame(game, ids[0], online)
+  assertPublicShape(judgeView, game, online)
+  assert.deepEqual(judgeView.voted, ids)
+  assert.deepEqual(judgeView.mine, { target: ids[1], story: 'Ava saw it' })
+  assert.deepEqual(judgeView.results, [])
+  assert.equal(JSON.stringify(judgeView).includes('Ben saw it'), false)
+
+  assert.throws(() => act(game, ids[1], 'reveal', {}, online), GameError)
+  act(game, ids[0], 'reveal', {}, online)
+  assert.equal(game.phase, 'reveal')
+
+  const revealed = viewGame(game, ids[1], online)
+  assertPublicShape(revealed, game, online)
+  assert.equal(revealed.results.find((result) => result.id === ids[1]).count, 3)
+  assert.deepEqual(revealed.results.find((result) => result.id === ids[1]).stories, [
+    { story: 'Ava saw it', author: ids[0] },
+    { story: 'Ben saw it', author: ids[1] },
+    { story: 'Cat saw it', author: ids[2] },
+  ])
+})
+
+test('requires the judge to break a tie and hides stories until the tie is resolved', () => {
+  const { game, ids, online } = room(5)
+  start(game, ids, online)
+  open(game, ids[0], 'Tie card', online)
+
+  const targets = [ids[1], ids[2], ids[1], ids[2], ids[3]]
+  for (const [index, id] of ids.entries()) {
+    act(game, id, 'vote', { target: targets[index], story: `tie-story-${index}` }, online)
+  }
+  act(game, ids[0], 'reveal', {}, online)
+
+  assert.equal(game.phase, 'tie')
+  const tieView = viewGame(game, ids[0], online)
+  assertPublicShape(tieView, game, online)
+  assert.deepEqual(
+    tieView.results.map(({ id, count }) => ({ id, count })).sort((a, b) => a.id.localeCompare(b.id)),
+    [
+      { id: ids[1], count: 2 },
+      { id: ids[2], count: 2 },
+      { id: ids[3], count: 1 },
+    ].sort((a, b) => a.id.localeCompare(b.id)),
+  )
+  assert.ok(tieView.results.every((result) => result.stories.length === 0))
+  assert.equal(JSON.stringify(tieView).includes('tie-story-0'), true)
+  for (let index = 1; index < ids.length; index++) {
+    assert.equal(JSON.stringify(tieView).includes(`tie-story-${index}`), false)
+  }
+
+  assert.throws(() => act(game, ids[0], 'choose', { id: ids[3] }, online), GameError)
+  assert.throws(() => act(game, ids[1], 'choose', { id: ids[1] }, online), GameError)
+  act(game, ids[0], 'choose', { id: ids[1] }, online)
+  assert.equal(game.phase, 'reveal')
+  assert.equal(game.winner, ids[1])
+  assert.equal(
+    viewGame(game, ids[0], online).results.find((result) => result.id === ids[1]).stories.length,
+    2,
+  )
+
+  act(game, ids[0], 'done', {}, online)
+  assert.equal(game.phase, 'ready')
+  assert.equal(game.players.find((player) => player.id === ids[1]).score, 1)
+})
+
+test('keeps an absent relative in a separate pile and supports reveal spotlight', () => {
+  const { game, ids, online } = room()
+  start(game, ids, online)
+  open(game, ids[0], 'The missing relative', online)
+  act(game, ids[0], 'extra', { name: 'Uncle Lou' }, online)
+
+  assert.equal(game.extras.length, 1)
+  const extra = game.extras[0]
+  assert.equal(typeof extra.id, 'string')
+  assert.equal(extra.name, 'Uncle Lou')
+  assert.equal(extra.score, 0)
+
+  voteAll(game, ids, extra.id, online, (id) => `story-${id}`)
+  act(game, ids[0], 'reveal', {}, online)
+  assert.equal(game.phase, 'reveal')
+  assert.equal(game.winner, extra.id)
+
+  act(game, ids[0], 'spotlight', { id: ids[1] }, online)
+  assert.equal(game.spotlight, ids[1])
+  const spotlight = viewGame(game, ids[0], online)
+  assert.equal(spotlight.spotlight, ids[1])
+  assert.ok(
+    spotlight.results
+      .find((result) => result.id === extra.id)
+      .stories.some((story) => story.author === ids[1]),
+  )
+
+  assert.throws(() => act(game, ids[1], 'spotlight', { id: ids[2] }, online), GameError)
+  assert.throws(() => act(game, ids[0], 'spotlight', { id: extra.id }, online), GameError)
+  act(game, ids[0], 'done', {}, online)
+  assert.equal(
+    game.players.every((player) => player.score === 0),
+    true,
+  )
+  assert.equal(game.extras[0].score, 1)
+})
+
+test('finishes when a player reaches seven cards and resets to a fresh lobby', () => {
+  const { game, ids, online } = room()
+  const winner = ids[1]
+  start(game, ids, online)
+
+  for (let card = 1; card <= 7; card++) {
+    const judge = game.judge
+    open(game, judge, `Card ${card}`, online)
+    voteAll(game, ids, winner, online, (id) => `round-${card}-${id}`)
+    act(game, judge, 'reveal', {}, online)
+    assert.equal(game.winner, winner)
+    act(game, judge, 'done', {}, online)
+
+    assert.equal(game.players.find((player) => player.id === winner).score, card)
+    if (card < 7) {
+      assert.equal(game.phase, 'ready')
+      assert.equal(game.round, card + 1)
+      assert.equal(game.judge, ids[card % ids.length])
+    }
+  }
+
+  assert.equal(game.phase, 'finished')
+  assert.equal(game.round, 7)
+  assert.equal(game.winner, winner)
+  assert.equal(game.players.find((player) => player.id === winner).score, 7)
+
+  const finished = viewGame(game, 'host', online)
+  assertPublicShape(finished, game, online)
+  assert.equal(finished.players.find((player) => player.id === winner).score, 7)
+
+  act(game, 'host', 'reset', {}, online)
+  assert.equal(game.phase, 'lobby')
+  assert.equal(game.round, 1)
+  assert.equal(game.winner, null)
+  assert.equal(game.players.length, 3)
+  assert.ok(game.players.every((player) => player.score === 0))
+  assert.deepEqual(game.extras, [])
+  assert.deepEqual(viewGame(game, 'host', online).voted, [])
+})

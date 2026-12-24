@@ -1,0 +1,12 @@
+node_modules/
+.wrangler/
+.dev.vars*
+.env*
+*.log
+*.pem
+*.p8
+*.key
+.DS_Store
+dist/
+test-results/
+playwright-report/

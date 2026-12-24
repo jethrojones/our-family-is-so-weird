@@ -1,0 +1,19 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "our-family-is-so-weird",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-06-01",
+  "dev": { "host": "localhost" },
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "weird.slowhauler.com", "custom_domain": true }],
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true },
+  "build": { "command": "npm run build" },
+  "durable_objects": { "bindings": [{ "name": "ROOMS", "class_name": "Room" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room"] }],
+  "ratelimits": [
+    { "name": "CREATE_LIMIT", "namespace_id": "48201", "simple": { "limit": 10, "period": 60 } },
+    { "name": "JOIN_LIMIT", "namespace_id": "48202", "simple": { "limit": 120, "period": 60 } },
+  ],
+  "observability": { "enabled": false },
+}

@@ -1,0 +1,186 @@
+// Pure room rules. Only viewGame's per-recipient projections are sent to browsers.
+export class GameError extends Error {}
+const requireRule = (ok, msg = 'That action isn’t available right now.') => {
+  if (!ok) throw new GameError(msg)
+}
+function clean(value, limit, optional = false) {
+  requireRule(
+    typeof value === 'string' && value.length <= limit,
+    'Please use up to ' + limit + ' characters.',
+  )
+  const t = value.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, ' ').trim()
+  requireRule(optional || t, 'Please enter a name.')
+  return t
+}
+const everyone = (g) => [...g.players, ...g.extras]
+function person(g, raw) {
+  const name = clean(raw, 24)
+  const fold = (x) => x.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')
+  requireRule(!everyone(g).some((p) => fold(p.name) === fold(name)), 'That name is taken. Try a nickname.')
+  return { id: crypto.randomUUID(), name, score: 0 }
+}
+export function createGame(code) {
+  return {
+    code,
+    phase: 'lobby',
+    round: 1,
+    players: [],
+    extras: [],
+    judge: null,
+    prompt: '',
+    votes: {},
+    history: [],
+    winner: null,
+    spotlight: null,
+  }
+}
+export function joinGame(g, name) {
+  requireRule(g.phase === 'lobby', 'The game has started. Join the next game.')
+  requireRule(g.players.length < 24, 'This room has 24 players already.')
+  const p = person(g, name)
+  g.players.push(p)
+  return p.id
+}
+function count(g) {
+  const totals = new Map()
+  for (const [author, { target, story }] of Object.entries(g.votes)) {
+    if (!totals.has(target)) totals.set(target, { id: target, count: 0, stories: [] })
+    const entry = totals.get(target)
+    entry.count++
+    if (story) entry.stories.push({ author, story })
+  }
+  return [...totals.values()].sort((a, b) => b.count - a.count || a.id.localeCompare(b.id))
+}
+function award(g, id) {
+  const p = everyone(g).find((p) => p.id === id)
+  requireRule(p)
+  p.score++
+  g.winner = id
+  g.history.push({ round: g.round, prompt: g.prompt, winner: id })
+  g.phase = 'reveal'
+}
+function advance(g) {
+  g.votes = {}
+  g.spotlight = null
+  if (g.players.some((p) => p.score >= 7)) {
+    g.phase = 'finished'
+    return
+  }
+  const next = (g.players.findIndex((p) => p.id === g.judge) + 1) % g.players.length
+  g.judge = g.players[next].id
+  g.round++
+  g.prompt = ''
+  g.winner = null
+  g.phase = 'ready'
+}
+export function play(g, actor, msg, online) {
+  const host = actor === 'host'
+  const player = g.players.some((p) => p.id === actor)
+  const judge = player && actor === g.judge
+  requireRule(host || player)
+  requireRule(msg.round === g.round, 'The round has changed.')
+  const phase = g.phase
+  switch (msg.type) {
+    case 'remove':
+      requireRule(host && phase === 'lobby' && g.players.some((p) => p.id === msg.id))
+      g.players = g.players.filter((p) => p.id !== msg.id)
+      break
+    case 'start': {
+      requireRule(host && phase === 'lobby')
+      const ids = msg.order
+      requireRule(
+        Array.isArray(ids) &&
+          ids.length === g.players.length &&
+          ids.length >= 3 &&
+          new Set(ids).size === ids.length &&
+          g.players.every((p) => ids.includes(p.id) && online.has(p.id)),
+        'Check the seating order and make sure everyone is connected.',
+      )
+      g.players = ids.map((id) => g.players.find((p) => p.id === id))
+      g.judge = ids[0]
+      g.phase = 'ready'
+      break
+    }
+    case 'open':
+      requireRule(judge && phase === 'ready')
+      g.prompt = clean(msg.prompt ?? '', 100, true)
+      g.phase = 'voting'
+      break
+    case 'extra':
+      requireRule(player && phase === 'voting')
+      requireRule(g.extras.length < 24, 'All 24 extra seats are taken.')
+      g.extras.push(person(g, msg.name))
+      break
+    case 'vote':
+      requireRule(player && phase === 'voting' && everyone(g).some((p) => p.id === msg.target))
+      g.votes[actor] = { target: msg.target, story: clean(msg.story ?? '', 280, true) }
+      break
+    case 'reveal': {
+      requireRule(judge && phase === 'voting' && g.votes[actor])
+      const results = count(g)
+      if (results[0].count === results[1]?.count) g.phase = 'tie'
+      else award(g, results[0].id)
+      break
+    }
+    case 'choose': {
+      requireRule(phase === 'tie' && judge)
+      const results = count(g)
+      requireRule(results.some((r) => r.id === msg.id && r.count === results[0].count))
+      award(g, msg.id)
+      break
+    }
+    case 'spotlight':
+      requireRule(
+        phase === 'reveal' &&
+          judge &&
+          (msg.id === null ||
+            (typeof msg.id === 'string' && Object.hasOwn(g.votes, msg.id) && g.votes[msg.id].story)),
+      )
+      g.spotlight = msg.id
+      break
+    case 'done':
+      requireRule(judge && phase === 'reveal')
+      advance(g)
+      break
+    case 'pass':
+      requireRule(
+        host && phase !== 'lobby' && phase !== 'finished' && !online.has(g.judge),
+        'The judge is still connected.',
+      )
+      advance(g)
+      break
+    case 'reset':
+      requireRule(host && phase === 'finished')
+      Object.assign(g, createGame(g.code), { players: g.players.map((p) => ({ ...p, score: 0 })) })
+      break
+    default:
+      throw new GameError('Unknown action.')
+  }
+}
+export function viewGame(g, me, online) {
+  requireRule(me === 'host' || g.players.some((p) => p.id === me))
+  const { code, phase, round, players, extras, judge, prompt, winner, history, spotlight } = g
+  const results =
+    phase === 'reveal'
+      ? count(g)
+      : phase === 'tie'
+        ? count(g).map(({ id, count }) => ({ id, count, stories: [] }))
+        : []
+  return {
+    type: 'state',
+    code,
+    phase,
+    round,
+    me,
+    players: players.map((p) => ({ ...p, online: online.has(p.id) })),
+    extras,
+    judge,
+    prompt,
+    voted: Object.keys(g.votes),
+    mine: g.votes[me] ?? null,
+    results,
+    winner,
+    history: phase === 'finished' ? history : [],
+    spotlight,
+  }
+}

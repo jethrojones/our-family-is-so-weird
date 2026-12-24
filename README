@@ -1,0 +1,45 @@
+Our Family Is So Weird
+=============
+
+An independent voting companion for a physical family party game.
+No deck text, logos, scans or official game artwork are distributed here.
+
+Play
+----
+Use a tablet or a mirrored screen to host. Scan the lobby QR on each
+player's phone. Use nicknames and keep your room code within the group.
+The host arranges the seats, youngest first, then going left.
+
+The judge reads a card out loud. Everyone secretly picks a name and can
+add a story. Only vote progress is public before the reveal. Most votes
+gets the card. The judge resolves ties and moves the game along. Absent
+relatives have separate piles. First player to seven cards wins.
+
+Run your own
+------------
+Use Node.js 22.19+ and npm. Run npm ci, npm run build, then npm run dev.
+Visit http://localhost:8787 on the development machine. Localhost QR
+codes don't work on other devices. For phone play use an HTTPS deployment.
+Run npm test for game rules. With the dev server running, install Chromium
+with npx playwright install chromium and run npx playwright test.
+
+To deploy your own instance, set a hostname you control in wrangler.jsonc
+and update the matching WebSocket host in public/_headers. Authenticate
+with npx wrangler login, then run npm run deploy. No API key belongs in
+the source tree. Keep Workers private-network bindings disabled.
+
+Privacy
+-------
+Anyone with the code can enter while the lobby is open. Check the roster
+before starting. Each browser keeps its room credential in local storage.
+Reopen the same room in that browser to reconnect. The shared screen
+cannot act as a player. Never mirror a private ballot.
+
+Room state lives in Cloudflare Durable Objects. Rooms expire after six
+hours without activity. Only include information you would share with
+the group. This is a casual party game, not a confidential ballot system.
+
+License
+-------
+MIT. Font files are bundled with their own licenses. Other third-party
+software retains its respective licenses.
