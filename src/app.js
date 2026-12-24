@@ -44,7 +44,20 @@ const isHost = () => state.me === 'host'
 const action = (a, label, more = '', cls = 'primary') =>
   `<button class="${cls}" type="button" data-action="${a}" data-testid="${a}" ${more}>${label}</button>`
 const title = (k, t) => `<p class="eyebrow">${k}</p><h1>${t}</h1>`
-const portrait = '<img class="portrait" src="/portrait.svg" alt="">'
+const portrait = (sizes = '340px', alt = '') =>
+  `<img
+    class="portrait"
+    src="/family-960.webp"
+    srcset="/family-600.webp 600w, /family-960.webp 960w, /family-1440.webp 1440w"
+    width="1440"
+    height="960"
+    sizes="${sizes}"
+    alt="${alt}"
+  />`
+const homePortrait = portrait(
+  '(max-width: 730px) 94vw, (max-width: 1600px) 50vw, 780px',
+  'A laughing family points at a deadpan terrier in pink sunglasses.',
+)
 const buttonArrow = '<span aria-hidden="true">→</span>'
 const error = (msg) => {
   $('alert').hidden = false
@@ -61,7 +74,7 @@ function home() {
       <div class="actions">${action('host', 'Host a game ' + buttonArrow)}<a class="button alt" href="/?join=">Join a game</a></div>
       <p class="hint">One shared screen and a phone for each player.</p>
     </div>
-    <div class="art">${portrait}</div>
+    <div class="art">${homePortrait}</div>
   </section>`
 }
 function entry() {
@@ -90,7 +103,7 @@ function lobby() {
     return `<section class="solo">${title('Room ' + code, 'You’re in, ' + name(state.me) + '!')}
     <p>Watch the shared screen. The youngest player goes first.</p>
     <div class="roster">${state.players.map((p) => `<span>${badge(p)} ${esc(p.name)}</span>`).join('')}</div>
-    <p class="hint">${count < 3 ? 'Waiting for ' + (3 - count) + ' more to play.' : 'Waiting for the host to start.'}</p>${portrait}</section>`
+    <p class="hint">${count < 3 ? 'Waiting for ' + (3 - count) + ' more to play.' : 'Waiting for the host to start.'}</p>${portrait()}</section>`
   order = order.filter((id) => who(id))
   for (const p of state.players) if (!order.includes(p.id)) order.push(p.id)
   const rows = order
@@ -110,7 +123,7 @@ function lobby() {
   </div>
   <div class="seats">${title('Shared screen', 'Who’s in? <small>' + count + '</small>')}
   <p>Everyone playing scans with their own phone, including the host.</p>
-  ${count ? `<p class="hint">Youngest first, then go left around the table. Use the arrows to sort.</p><ul class="order">${rows}</ul>` : portrait}
+  ${count ? `<p class="hint">Youngest first, then go left around the table. Use the arrows to sort.</p><ul class="order">${rows}</ul>` : portrait()}
   ${action('start', count < 3 ? `Waiting for ${3 - count} more` : 'Start the game ' + buttonArrow, count < 3 || state.players.some((p) => !p.online) ? 'disabled' : '')}
   ${count >= 3 && state.players.some((p) => !p.online) ? '<p>Waiting for offline players. Remove them to start without them.</p>' : ''}</div></section>`
 }
@@ -129,7 +142,7 @@ function roundTitle() {
 }
 function ready() {
   if (!mine())
-    return `${title(roundTitle(), name(state.judge) + ' draws a card.')}<p class="lead">Listen up. Voting opens when the judge is ready.</p>${portrait}`
+    return `${title(roundTitle(), name(state.judge) + ' draws a card.')}<p class="lead">Listen up. Voting opens when the judge is ready.</p>${portrait()}`
   return `${title(roundTitle(), 'Read a card aloud.')}
   <form id="openForm"><label for="prompt">Card nickname <small>Optional</small></label>
   <input id="prompt" autocomplete="off" maxlength="100" placeholder="e.g. The midnight snack" value="${esc(drafts.prompt)}">

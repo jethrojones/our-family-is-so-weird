@@ -62,7 +62,8 @@ header {
   gap: 0.42rem;
 }
 .brand img {
-  transform: rotate(-10deg);
+  flex-shrink: 0;
+  transform: rotate(-6deg);
 }
 a {
   color: inherit;
@@ -225,7 +226,7 @@ em {
   flex-wrap: wrap;
 }
 .art {
-  transform: rotate(2deg);
+  margin-inline: -2.2vw -2.5vw;
 }
 .portrait {
   display: block;
@@ -558,12 +559,14 @@ dialog p {
     font-size: 17px;
   }
   .brand {
-    font-size: 1.08rem;
-    gap: 6px;
+    font-size: 1.05rem;
+    line-height: 1;
+    max-width: 160px;
+    gap: 8px;
   }
   .brand img {
-    width: 32px;
-    height: 32px;
+    width: 44px;
+    height: 44px;
   }
   .tools {
     gap: 0.25rem;
@@ -603,7 +606,8 @@ dialog p {
   .art {
     order: 2;
     align-self: center;
-    width: min(84%, 38svh, 360px);
+    margin-inline: 0;
+    width: min(100%, 46svh, 440px);
   }
   .intro .lead {
     order: 3;
@@ -663,6 +667,25 @@ dialog p {
     gap: clamp(12px, 2.1svh, 22px);
   }
 }
+@media (max-width: 360px) {
+  header {
+    padding: 12px 0;
+  }
+  .tools button {
+    white-space: nowrap;
+    padding-inline: 0.5rem;
+  }
+  .intro .eyebrow {
+    font-size: 0.69rem;
+    letter-spacing: 0.08em;
+  }
+  .intro h1 {
+    font-size: 3rem;
+  }
+  .art {
+    width: min(100%, 42svh);
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
   .home .portrait,
   .winner {
@@ -699,8 +722,4 @@ article .link[aria-pressed='true'] {
 }
 cite {
   display: inline-block;
-}
-@media (max-width: 730px) {
- .brand {font-size:1rem; max-width: 175px; line-height:1}
- .brand img {flex-shrink:0}
 }
