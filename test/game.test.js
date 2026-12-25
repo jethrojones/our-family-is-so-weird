@@ -8,6 +8,7 @@ import {
   findPlayerByName,
   joinGame,
   play,
+  restorePlayer,
   viewGame,
 } from '../src/game.js'
 
@@ -70,6 +71,7 @@ function assertPublicShape(state, game, online) {
       online: false,
     })),
   )
+  assert.deepEqual(state.departed, game.departed ?? [])
   assert.ok(Array.isArray(state.voted))
   assert.ok(Array.isArray(state.results))
   assert.ok(!Object.hasOwn(state, 'votes'))
@@ -463,4 +465,187 @@ test('rotation skips offline players, preserves their place, and handles an empt
   online.add(second)
   act(game, 'host', 'pass', {}, online)
   assert.equal(game.judge, second)
+})
+
+test('lets the host end saved voting and gives an offline tied round to a present judge', () => {
+  const { game, ids, online } = room(4)
+  start(game, ids, online)
+  open(game, ids[0], 'Host ends voting', online)
+
+  act(game, ids[1], 'vote', { target: ids[2], story: 'Only Ben voted' }, online)
+  assert.throws(() => act(game, ids[0], 'reveal', {}, online), GameError)
+  assert.throws(() => act(game, ids[1], 'end-voting', {}, online), GameError)
+
+  act(game, 'host', 'end-voting', {}, online)
+  assert.equal(game.phase, 'reveal')
+  assert.equal(game.winner, ids[2])
+  assert.equal(game.players.find((player) => player.id === ids[2]).score, 1)
+
+  act(game, ids[0], 'done', {}, online)
+  assert.equal(game.judge, ids[1])
+  assert.equal(game.round, 2)
+
+  open(game, ids[1], 'Offline judge tie', online)
+  online.delete(ids[1])
+  act(game, ids[2], 'vote', { target: ids[2], story: 'Cat picks Cat' }, online)
+  act(game, ids[3], 'vote', { target: ids[3], story: 'Drew picks Drew' }, online)
+
+  act(game, 'host', 'end-voting', {}, online)
+  assert.equal(game.phase, 'tie')
+  assert.equal(game.judge, ids[2])
+  assert.deepEqual(viewGame(game, 'host', online).voted, [ids[2], ids[3]])
+
+  act(game, ids[2], 'choose', { id: ids[2] }, online)
+  assert.equal(game.phase, 'reveal')
+  assert.equal(game.winner, ids[2])
+})
+
+test('skips only an empty voting round and never lets pass clear voting ballots', () => {
+  const { game, ids, online } = room()
+  start(game, ids, online)
+  open(game, ids[0], 'Nobody has voted', online)
+
+  assert.throws(() => act(game, ids[1], 'skip-empty', {}, online), GameError)
+  assert.throws(() => act(game, 'host', 'end-voting', {}, online), GameError)
+  act(game, 'host', 'skip-empty', {}, online)
+  assert.equal(game.phase, 'ready')
+  assert.equal(game.round, 2)
+  assert.equal(game.judge, ids[1])
+  assert.deepEqual(game.history, [])
+  assert.deepEqual(game.votes, {})
+
+  open(game, ids[1], 'A saved ballot stays saved', online)
+  act(game, ids[1], 'vote', { target: ids[2], story: 'Do not lose this' }, online)
+  online.delete(ids[1])
+  const savedVotes = structuredClone(game.votes)
+
+  assert.throws(() => act(game, 'host', 'skip-empty', {}, online), GameError)
+  assert.throws(() => act(game, 'host', 'pass', {}, online), GameError)
+  assert.equal(game.phase, 'voting')
+  assert.deepEqual(game.votes, savedVotes)
+  assert.deepEqual(viewGame(game, 'host', online).voted, [ids[1]])
+})
+
+test('archives disconnected players without changing ballots and can award a departed seventh card', () => {
+  const { game, ids, online } = room(4)
+  start(game, ids, online)
+  open(game, ids[0], 'The departed player can still win', online)
+  game.players.find((player) => player.id === ids[1]).score = 6
+  act(game, ids[0], 'vote', { target: ids[1], story: 'Ava voted for Ben' }, online)
+  act(game, ids[1], 'vote', { target: ids[1], story: 'Ben voted for Ben' }, online)
+  act(game, ids[2], 'vote', { target: ids[1], story: 'Cat voted for Ben' }, online)
+
+  assert.throws(() => act(game, 'host', 'kick', { id: ids[2] }, online), GameError)
+  online.delete(ids[1])
+  act(game, 'host', 'kick', { id: ids[1] }, online)
+
+  const departed = game.departed[0]
+  assert.deepEqual(
+    game.players.map((player) => player.id),
+    [ids[0], ids[2], ids[3]],
+  )
+  assert.equal(departed.id, ids[1])
+  assert.equal(departed.score, 6)
+  assert.equal(findPlayerByName(game, ' ben '), departed)
+  assert.throws(() => joinGame(game, 'BEN'), GameError)
+  assert.deepEqual(viewGame(game, 'host', online).departed, [departed])
+  assert.deepEqual(viewGame(game, 'host', online).voted, [ids[0], ids[1], ids[2]])
+
+  assert.throws(
+    () => act(game, ids[3], 'vote', { target: ids[1], story: 'Too late to target Ben' }, online),
+    GameError,
+  )
+  act(game, ids[3], 'vote', { target: ids[2], story: 'Drew voted for Cat' }, online)
+  act(game, 'host', 'end-voting', {}, online)
+
+  assert.equal(game.phase, 'reveal')
+  assert.equal(game.winner, ids[1])
+  assert.equal(departed.score, 7)
+  assert.deepEqual(game.history, [{ round: 1, prompt: 'The departed player can still win', winner: ids[1] }])
+  const result = viewGame(game, 'host', online).results.find((entry) => entry.id === ids[1])
+  assert.equal(result.count, 3)
+  assert.ok(result.stories.some((story) => story.author === ids[1]))
+
+  act(game, ids[0], 'done', {}, online)
+  assert.equal(game.phase, 'finished')
+})
+
+test('keeps the round when replacing an offline judge and passes ties without clearing ballots', () => {
+  const { game, ids, online } = room(4)
+  start(game, ids, online)
+  online.delete(ids[0])
+  act(game, 'host', 'kick', { id: ids[0] }, online)
+
+  assert.equal(game.phase, 'ready')
+  assert.equal(game.round, 1)
+  assert.equal(game.judge, ids[1])
+  assert.deepEqual(
+    game.players.map((player) => player.id),
+    ids.slice(1),
+  )
+
+  open(game, ids[1], 'Pass this tied vote', online)
+  act(game, ids[1], 'vote', { target: ids[1], story: 'Ben vote' }, online)
+  act(game, ids[2], 'vote', { target: ids[2], story: 'Cat vote' }, online)
+  act(game, ids[1], 'reveal', {}, online)
+  assert.equal(game.phase, 'tie')
+  const tiedVotes = structuredClone(game.votes)
+
+  online.delete(ids[1])
+  act(game, 'host', 'pass', {}, online)
+  assert.equal(game.phase, 'tie')
+  assert.equal(game.round, 1)
+  assert.equal(game.judge, ids[2])
+  assert.deepEqual(game.votes, tiedVotes)
+  assert.deepEqual(viewGame(game, 'host', online).voted, [ids[1], ids[2]])
+
+  act(game, ids[2], 'choose', { id: ids[1] }, online)
+  assert.equal(game.phase, 'reveal')
+
+  const fallback = room()
+  start(fallback.game, fallback.ids, fallback.online)
+  fallback.online.clear()
+  act(fallback.game, 'host', 'kick', { id: fallback.ids[0] }, fallback.online)
+  assert.equal(fallback.game.judge, fallback.ids[1])
+  assert.equal(fallback.game.phase, 'ready')
+  assert.equal(fallback.game.round, 1)
+})
+
+test('restores a departed player at the roster end and clears departures on reset', () => {
+  const { game, ids, online } = room()
+  start(game, ids, online)
+  open(game, ids[0], 'A returning player keeps their ballot', online)
+  game.players.find((player) => player.id === ids[1]).score = 3
+  act(game, ids[1], 'vote', { target: ids[2], story: 'Ben ballot' }, online)
+  online.delete(ids[1])
+  act(game, 'host', 'kick', { id: ids[1] }, online)
+  const ballot = structuredClone(game.votes[ids[1]])
+
+  assert.throws(() => joinGame(game, 'ben'), GameError)
+  assert.equal(restorePlayer(game, ids[1]), ids[1])
+  assert.deepEqual(
+    game.players.map((player) => player.id),
+    [ids[0], ids[2], ids[1]],
+  )
+  assert.equal(game.players.at(-1).score, 3)
+  assert.deepEqual(game.departed, [])
+  assert.deepEqual(game.votes[ids[1]], ballot)
+  assert.equal(findPlayerByName(game, 'BEN'), game.players.at(-1))
+
+  const capped = room()
+  start(capped.game, capped.ids, capped.online)
+  capped.online.delete(capped.ids[1])
+  act(capped.game, 'host', 'kick', { id: capped.ids[1] }, capped.online)
+  for (let index = capped.game.players.length; index < 24; index++) joinGame(capped.game, `Capacity ${index}`)
+  assert.throws(() => restorePlayer(capped.game, capped.ids[1]), GameError)
+
+  const resettable = room()
+  start(resettable.game, resettable.ids, resettable.online)
+  resettable.online.delete(resettable.ids[1])
+  act(resettable.game, 'host', 'kick', { id: resettable.ids[1] }, resettable.online)
+  resettable.game.phase = 'finished'
+  act(resettable.game, 'host', 'reset', {}, resettable.online)
+  assert.deepEqual(resettable.game.departed, [])
+  assert.deepEqual(viewGame(resettable.game, 'host', resettable.online).departed, [])
+  assert.equal(findPlayerByName(resettable.game, 'Ben'), undefined)
 })

@@ -421,6 +421,21 @@ form .primary,
   margin: 1rem 0;
   border-top: 2px solid #241a3b33;
 }
+.vote-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  padding-top: 0.85rem;
+}
+.vote-status p {
+  margin: 0;
+}
+.vote-status .primary {
+  font-size: 1.12rem;
+  padding: 0.65rem 1.1rem;
+}
 .progress strong {
   font: 700 1.45rem var(--type);
 }
@@ -450,8 +465,28 @@ form .primary,
 .shared blockquote {
   font-size: clamp(1.05rem, 1.8vw, 1.65rem);
 }
+.score .kick {
+  margin: 0;
+  color: #942447;
+  min-height: 44px;
+}
+.score small {
+  display: block;
+  font-size: 0.78rem;
+  line-height: 1.1;
+}
 .shared .score {
   width: 100%;
+}
+.shared .score .kick {
+  flex: none;
+  padding-inline: 0.3rem;
+}
+@media (min-width: 731px) and (max-width: 920px) {
+  .table.shared {
+    grid-template-columns: 1.8fr minmax(258px, 1fr);
+    gap: 4vw;
+  }
 }
 .shared .score b,
 .result-line strong {

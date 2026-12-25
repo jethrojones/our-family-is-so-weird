@@ -48,7 +48,8 @@ const tokenFor = (k) => {
   }
 }
 const all = () => [...state.players, ...state.extras]
-const who = (id) => all().find((p) => p.id === id)
+const withHistory = () => [...all(), ...(state.departed || [])]
+const who = (id) => withHistory().find((p) => p.id === id)
 const name = (id) => esc(who(id)?.name || 'Someone')
 const mine = () => state.me === state.judge
 const isHost = () => state.me === 'host'
@@ -131,7 +132,7 @@ function lost() {
   return `<section class="solo">${title('Room closed', 'Let’s regroup.')}<p>${esc(lastError || 'The room expired or this device doesn’t have the host key.')}</p><a class="button primary" href="/">Back to start</a></section>`
 }
 function badge(p) {
-  const n = all().findIndex((x) => x.id === p.id)
+  const n = withHistory().findIndex((x) => x.id === p.id)
   return `<span class="badge c${n % 5}" aria-hidden="true">${esc([...p.name][0].toUpperCase())}</span>`
 }
 function lobby() {
@@ -162,10 +163,19 @@ function lobby() {
 }
 function scoreboard() {
   return `<aside class="scores"><h3>Card count <small>First to 7</small></h3><div class="roster">${all()
-    .map(
-      (p) =>
-        `<span class="score">${badge(p)} ${esc(p.name)}${p.online === false ? ' (offline)' : ''} <b>${p.score}</b></span>`,
-    )
+    .map((p) => {
+      const removable =
+        isHost() && p.online === false && state.players.length > 1 && state.players.includes(p)
+      const remove = removable
+        ? action(
+            'kick',
+            'Remove',
+            `id="kick-${p.id}" data-id="${p.id}" aria-label="Remove ${name(p.id)}"`,
+            'link kick',
+          )
+        : ''
+      return `<span id="score-${p.id}" class="score">${badge(p)} <span>${esc(p.name)}${p.online === false ? ' <small>offline</small>' : ''}</span> <b>${p.score}</b>${remove}</span>`
+    })
     .join(
       '',
     )}</div>${state.extras.length ? '<p class="hint">Absent relatives have their own piles.</p>' : ''}</aside>`
@@ -182,10 +192,15 @@ function ready() {
   <p class="hint">Add a few words to remember it at the end.</p>
   <button data-testid="open" class="primary">Open voting ${buttonArrow}</button></form>${familyPortrait()}`
 }
+const remainingVotes = () => state.players.filter((p) => !state.voted.includes(p.id)).length
 function progress() {
   const n = state.voted.length
-  return `<div class="progress"><p role="status"><strong>${n} of ${state.players.length}</strong> votes in</p>
-    <div class="roster">${state.players.map((p) => `<span class="${state.voted.includes(p.id) ? 'checked' : ''}">${state.voted.includes(p.id) ? '✓ ' : ''}${name(p.id)}${!p.online ? ' · offline' : ''}</span>`).join('')}</div></div>`
+  const total = n + remainingVotes()
+  const saved = total - state.players.length
+  const note = saved ? `<span class="checked">✓ ${saved} saved vote${saved === 1 ? '' : 's'}</span>` : ''
+  const end = isHost() ? action('end-voting', 'End voting', '', 'primary') : ''
+  return `<div class="progress"><div class="vote-status"><p role="status"><strong>${n} of ${total}</strong> votes in</p>${end}</div>
+    <div class="roster">${state.players.map((p) => `<span class="${state.voted.includes(p.id) ? 'checked' : ''}">${state.voted.includes(p.id) ? '✓ ' : ''}${name(p.id)}${!p.online ? ' · offline' : ''}</span>`).join('')}${note}</div></div>`
 }
 function ballot() {
   if (state.mine && !editing)
@@ -213,8 +228,8 @@ function voting() {
   return `${title(roundTitle(), esc(state.prompt) || 'Who gets the card?')}
     ${isHost() ? '<p class="lead">Pick a name on your phone. Keep it secret!</p>' : ballot()}
     ${progress()}
-    ${mine() && state.mine && !editing ? action('reveal', state.voted.length === state.players.length ? 'Reveal the votes ' + buttonArrow : 'Reveal early', '', 'primary') : ''}
-    ${!mine() && state.voted.length === state.players.length ? `<p>${name(state.judge)} can reveal the votes now.</p>` : ''}
+    ${mine() && state.mine && !editing ? action('reveal', remainingVotes() === 0 ? 'Reveal the votes ' + buttonArrow : 'Reveal early', '', 'primary') : ''}
+    ${!isHost() && !mine() && remainingVotes() === 0 ? `<p>${name(state.judge)} can reveal the votes now.</p>` : ''}
     ${showFamilyArt ? familyPortrait() : ''}`
 }
 function tie() {
@@ -259,8 +274,8 @@ function reveal() {
     ${mine() ? action('done', 'Done ' + buttonArrow) : `<p class="hint">${name(state.judge)} taps Done when the stories run out.</p>`}`
 }
 function finished() {
-  const people = all().sort((a, b) => b.score - a.score)
-  const winner = state.players.find((p) => p.score >= 7)
+  const people = withHistory().sort((a, b) => b.score - a.score)
+  const winner = people.find((p) => !state.extras.includes(p) && p.score >= 7)
   return `${title('Seven cards!', name(winner?.id || state.winner) + ' wins!')}
     <p>Pass the piles around and read your cards aloud.</p>
     ${people
@@ -297,7 +312,7 @@ function view() {
       : `<p role="status">Connecting to the room…</p>`
   const page = { lobby, ready, voting, tie, reveal, finished }[state.phase]()
   const shared = isHost() && state.phase !== 'lobby'
-  const rescue = shared && state.phase !== 'finished' && who(state.judge)?.online === false
+  const rescue = shared && !['finished', 'voting'].includes(state.phase) && who(state.judge)?.online === false
   const content =
     state.phase === 'lobby'
       ? page
@@ -354,6 +369,10 @@ function accept(next) {
   }
   attempts = 0
   state = next
+  if (selected && !all().some((p) => p.id === selected)) {
+    selected = ''
+    if (editing || !state.mine) error('That player left. Pick another name.')
+  }
   connected = true
   delay = 750
   render()
@@ -377,9 +396,8 @@ function connect(requestName = '') {
   socket = ws
   ws.onopen = () => {
     if (socket !== ws) return ws.close()
-    ws.send(
-      JSON.stringify(requestName ? { type: 'request-return', name: requestName } : { type: 'auth', token }),
-    )
+    const hello = requestName ? { type: 'request-return', name: requestName } : { type: 'auth', token }
+    ws.send(JSON.stringify({ ...hello, supportsDeparted: true }))
   }
   ws.onmessage = (event) => {
     if (socket !== ws) return
@@ -543,6 +561,24 @@ $('game').addEventListener('click', async (e) => {
       return enter('', {})
     case 'copy':
       return copyInvite()
+    case 'kick':
+      if (
+        confirm(
+          `Remove ${who(id).name} from play? Their cards and submitted votes stay. They’ll need your approval to return.`,
+        )
+      )
+        send(a, { id })
+      break
+    case 'end-voting':
+      if (!state.voted.length) {
+        if (confirm('No votes yet. Skip this card without awarding it?')) send('skip-empty')
+      } else if (
+        !remainingVotes() ||
+        confirm('Some people haven’t voted. End voting and count the votes already in?')
+      ) {
+        send(a)
+      }
+      break
     case 'remove':
       if (confirm('Remove ' + who(id).name + ' from this room?')) send(a, { id })
       break
@@ -557,7 +593,8 @@ $('game').addEventListener('click', async (e) => {
       break
     case 'edit':
       editing = true
-      selected = state.mine.target
+      selected = all().some((p) => p.id === state.mine.target) ? state.mine.target : ''
+      if (!selected) error('That player left. Pick a new name to change your vote.')
       drafts.story = state.mine.story
       render()
       break
@@ -566,11 +603,7 @@ $('game').addEventListener('click', async (e) => {
       render()
       break
     case 'reveal':
-      if (
-        state.voted.length === state.players.length ||
-        confirm('Some people haven’t voted. Reveal without them?')
-      )
-        send(a)
+      if (remainingVotes() === 0 || confirm('Some people haven’t voted. Reveal without them?')) send(a)
       break
     case 'spotlight':
       send(a, { id: state.spotlight === id ? null : id })
@@ -583,7 +616,14 @@ $('game').addEventListener('click', async (e) => {
       send(a)
       break
     case 'pass':
-      if (confirm('Pass the turn to the next player? Any unfinished vote will be skipped.')) send(a)
+      if (
+        confirm(
+          state.phase === 'tie'
+            ? 'Ask the next player to break the tie?'
+            : 'Pass the turn to the next player?',
+        )
+      )
+        send(a)
       break
     case 'reset':
       if (confirm('Start over with the same group and clear all scores?')) send(a)

@@ -13,7 +13,9 @@ function clean(value, limit, optional = false) {
   requireRule(optional || t, 'Please enter a name.')
   return t
 }
-const everyone = (g) => [...g.players, ...g.extras]
+const departedPlayers = (g) => (Array.isArray(g.departed) ? g.departed : [])
+const activePeople = (g) => [...g.players, ...g.extras]
+const everyone = (g) => [...activePeople(g), ...departedPlayers(g)]
 const isFamily = (family) => Number.isInteger(family) && family >= 1 && family <= familyCount
 const joinablePhases = new Set(['lobby', 'ready', 'voting', 'tie', 'reveal', 'finished'])
 const normalizeName = (name) => name.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')
@@ -66,7 +68,7 @@ function person(g, raw) {
 }
 export function findPlayerByName(g, raw) {
   const normalized = normalizeName(clean(raw, 24))
-  return g.players.find((p) => normalizeName(p.name) === normalized)
+  return [...g.players, ...departedPlayers(g)].find((p) => normalizeName(p.name) === normalized)
 }
 export function createGame(code) {
   const game = {
@@ -75,6 +77,7 @@ export function createGame(code) {
     round: 1,
     players: [],
     extras: [],
+    departed: [],
     judge: null,
     prompt: '',
     votes: {},
@@ -91,6 +94,16 @@ export function joinGame(g, name) {
   const p = person(g, name)
   g.players.push(p)
   return p.id
+}
+export function restorePlayer(g, id) {
+  const departed = departedPlayers(g)
+  const index = departed.findIndex((p) => p.id === id)
+  requireRule(index >= 0, 'That player cannot return.')
+  requireRule(g.players.length < 24, 'This room has 24 players already.')
+  requireRule(!g.players.some((p) => p.id === id), 'That player is already at the table.')
+  const [player] = departed.splice(index, 1)
+  g.players.push(player)
+  return player.id
 }
 function count(g) {
   const totals = new Map()
@@ -110,15 +123,35 @@ function award(g, id) {
   g.history.push({ round: g.round, prompt: g.prompt, winner: id })
   g.phase = 'reveal'
 }
-const gameWon = (g) => g.players.some((p) => p.score >= 7)
-function nextJudge(g, online) {
-  if (gameWon(g)) return null
+const gameWon = (g) => [...g.players, ...departedPlayers(g)].some((p) => p.score >= 7)
+function nextConnectedJudge(g, online) {
   const current = g.players.findIndex((p) => p.id === g.judge)
   for (let offset = 1; offset <= g.players.length; offset++) {
     const candidate = g.players[(current + offset) % g.players.length]
     if (online.has(candidate.id)) return candidate.id
   }
   return null
+}
+function nextJudge(g, online) {
+  return gameWon(g) ? null : nextConnectedJudge(g, online)
+}
+function judgeAfterKick(g, removedIndex, online) {
+  for (let offset = 0; offset < g.players.length; offset++) {
+    const candidate = g.players[(removedIndex + offset) % g.players.length]
+    if (online.has(candidate.id)) return candidate.id
+  }
+  return g.players[removedIndex % g.players.length].id
+}
+function resolveVotes(g, online, replaceOfflineJudge = false) {
+  const results = count(g)
+  requireRule(results.length > 0)
+  if (results[0].count === results[1]?.count) {
+    if (replaceOfflineJudge && !online.has(g.judge)) {
+      const replacement = nextConnectedJudge(g, online)
+      if (replacement) g.judge = replacement
+    }
+    g.phase = 'tie'
+  } else award(g, results[0].id)
 }
 function advance(g, online) {
   const next = nextJudge(g, online)
@@ -171,14 +204,32 @@ export function play(g, actor, msg, online) {
       g.extras.push(person(g, msg.name))
       break
     case 'vote':
-      requireRule(player && phase === 'voting' && everyone(g).some((p) => p.id === msg.target))
+      requireRule(player && phase === 'voting' && activePeople(g).some((p) => p.id === msg.target))
       g.votes[actor] = { target: msg.target, story: clean(msg.story ?? '', 280, true) }
       break
     case 'reveal': {
       requireRule(judge && phase === 'voting' && g.votes[actor])
-      const results = count(g)
-      if (results[0].count === results[1]?.count) g.phase = 'tie'
-      else award(g, results[0].id)
+      resolveVotes(g, online)
+      break
+    }
+    case 'end-voting':
+      requireRule(host && phase === 'voting' && Object.keys(g.votes).length > 0)
+      resolveVotes(g, online, true)
+      break
+    case 'skip-empty':
+      requireRule(host && phase === 'voting' && Object.keys(g.votes).length === 0)
+      advance(g, online)
+      break
+    case 'kick': {
+      const index = g.players.findIndex((p) => p.id === msg.id)
+      requireRule(host && ['ready', 'voting', 'tie', 'reveal'].includes(phase))
+      requireRule(index >= 0)
+      requireRule(!online.has(msg.id), 'That player is still connected.')
+      requireRule(g.players.length > 1, 'Keep at least one player in the game.')
+      const [playerToArchive] = g.players.splice(index, 1)
+      if (!Array.isArray(g.departed)) g.departed = []
+      g.departed.push(playerToArchive)
+      if (g.judge === playerToArchive.id) g.judge = judgeAfterKick(g, index, online)
       break
     }
     case 'choose': {
@@ -203,9 +254,15 @@ export function play(g, actor, msg, online) {
       break
     case 'pass':
       requireRule(
-        host && phase !== 'lobby' && phase !== 'finished' && !online.has(g.judge),
+        host && phase !== 'lobby' && phase !== 'finished' && phase !== 'voting' && !online.has(g.judge),
         'The judge is still connected.',
       )
+      if (phase === 'tie') {
+        const replacement = nextConnectedJudge(g, online)
+        requireRule(replacement, 'Wait for a player to reconnect before passing the turn.')
+        g.judge = replacement
+        break
+      }
       advance(g, online)
       break
     case 'reset':
@@ -240,6 +297,7 @@ export function viewGame(g, me, online) {
     me,
     players: players.map((p) => ({ ...p, online: online.has(p.id) })),
     extras,
+    departed: departedPlayers(g),
     judge,
     nextJudge: phase === 'reveal' ? nextJudge(g, online) : null,
     prompt,
