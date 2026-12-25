@@ -15,6 +15,8 @@ function clean(value, limit, optional = false) {
 }
 const everyone = (g) => [...g.players, ...g.extras]
 const isFamily = (family) => Number.isInteger(family) && family >= 1 && family <= familyCount
+const joinablePhases = new Set(['lobby', 'ready', 'voting', 'tie', 'reveal', 'finished'])
+const normalizeName = (name) => name.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')
 function shuffledFamilies() {
   const deck = Array.from({ length: familyCount }, (_, index) => index + 1)
   for (let index = deck.length - 1; index > 0; index--) {
@@ -55,9 +57,16 @@ function nextFamily(g) {
 }
 function person(g, raw) {
   const name = clean(raw, 24)
-  const fold = (x) => x.normalize('NFKC').toLowerCase().replace(/\s+/g, ' ')
-  requireRule(!everyone(g).some((p) => fold(p.name) === fold(name)), 'That name is taken. Try a nickname.')
+  const normalized = normalizeName(name)
+  requireRule(
+    !everyone(g).some((p) => normalizeName(p.name) === normalized),
+    'That name is taken. Try a nickname.',
+  )
   return { id: crypto.randomUUID(), name, score: 0 }
+}
+export function findPlayerByName(g, raw) {
+  const normalized = normalizeName(clean(raw, 24))
+  return g.players.find((p) => normalizeName(p.name) === normalized)
 }
 export function createGame(code) {
   const game = {
@@ -77,7 +86,7 @@ export function createGame(code) {
   return game
 }
 export function joinGame(g, name) {
-  requireRule(g.phase === 'lobby', 'The game has started. Join the next game.')
+  requireRule(joinablePhases.has(g.phase), 'That game is not accepting players right now.')
   requireRule(g.players.length < 24, 'This room has 24 players already.')
   const p = person(g, name)
   g.players.push(p)

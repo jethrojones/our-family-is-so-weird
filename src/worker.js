@@ -1,5 +1,5 @@
 import { DurableObject } from 'cloudflare:workers'
-import { createGame, ensureFamily, joinGame, play, viewGame, GameError } from './game.js'
+import { createGame, ensureFamily, findPlayerByName, joinGame, play, viewGame, GameError } from './game.js'
 
 const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const newCode = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), (x) => alphabet[x % 32]).join('')
@@ -128,10 +128,15 @@ export class Room extends DurableObject {
       await this.store.deleteAll()
       return
     }
+    let refresh = false
     for (const ws of this.sockets()) {
       const peer = getClient(ws)
-      if (!peer?.id && peer?.deadline <= Date.now()) close(ws)
+      if (!peer?.id && peer?.deadline <= Date.now()) {
+        if (peer.request) refresh = true
+        close(ws, peer.request ? 4006 : 4010)
+      }
     }
+    if (refresh) this.broadcast()
     await this.schedule()
   }
   save(next) {
@@ -172,6 +177,8 @@ export class Room extends DurableObject {
     if (path !== '/join' || !this.active()) return fail(expired, 404)
     try {
       const next = structuredClone(this.data)
+      const existing = findPlayerByName(next.game, body.name)
+      if (existing) return json({ rejoin: true, name: existing.name }, 409)
       const id = joinGame(next.game, body.name)
       const token = crypto.randomUUID()
       next.keys[id] = token
@@ -183,6 +190,61 @@ export class Room extends DurableObject {
       throw e
     }
   }
+  // A returning player without a credential waits on a socket with no game access.
+  // The host matches the number on their phone before transferring the seat.
+  pending() {
+    return this.sockets().filter((ws) => {
+      const peer = getClient(ws)
+      return peer?.request && peer.deadline > Date.now() && Object.hasOwn(this.data.keys, peer.player)
+    })
+  }
+  async askToReturn(ws, name) {
+    let player
+    try {
+      player = findPlayerByName(this.data.game, name)
+    } catch {
+      return close(ws)
+    }
+    if (!player) return close(ws)
+    const pending = this.pending()
+    if (pending.length >= 5 || pending.some((s) => getClient(s).player === player.id)) return close(ws, 4005)
+    const number = String(1000 + (crypto.getRandomValues(new Uint32Array(1))[0] % 9000))
+    ws.serializeAttachment({
+      request: crypto.randomUUID(),
+      player: player.id,
+      number,
+      deadline: Date.now() + 90000,
+    })
+    await this.schedule()
+    send(ws, { type: 'waiting', number })
+    this.broadcast()
+  }
+  async decideReturn(host, msg) {
+    const waiting = this.pending().find((s) => getClient(s).request === msg.request)
+    if (!waiting) {
+      this.broadcast()
+      return send(host, { type: 'error', error: 'That request has expired.' })
+    }
+    const { player } = getClient(waiting)
+    if (msg.type === 'deny-return') {
+      close(waiting, 4004)
+      this.broadcast()
+      return
+    }
+    const next = structuredClone(this.data)
+    const token = crypto.randomUUID()
+    next.keys[player] = token
+    for (const old of this.sockets()) {
+      if (getClient(old)?.id === player) {
+        old.serializeAttachment({ deadline: 0 })
+        close(old, 4003)
+      }
+    }
+    waiting.serializeAttachment({ id: player, from: Date.now(), count: 0 })
+    await this.save(next)
+    send(waiting, { type: 'restored', token })
+    this.broadcast()
+  }
   broadcast() {
     if (!this.active()) return
     const online = this.online()
@@ -193,11 +255,24 @@ export class Room extends DurableObject {
         close(ws)
         continue
       }
-      send(ws, viewGame(this.data.game, id, online))
+      const view = viewGame(this.data.game, id, online)
+      if (id === 'host') {
+        view.requests = this.pending().map((s) => {
+          const { request, player, number } = getClient(s)
+          return { request, player, number }
+        })
+      }
+      send(ws, view)
     }
   }
   async webSocketMessage(ws, raw) {
-    if (!this.active() || typeof raw !== 'string' || raw.length > 4096 || byteCount(raw) > 4096)
+    if (
+      !this.active() ||
+      ws.readyState !== 1 ||
+      typeof raw !== 'string' ||
+      raw.length > 4096 ||
+      byteCount(raw) > 4096
+    )
       return close(ws)
     let msg
     try {
@@ -209,7 +284,10 @@ export class Room extends DurableObject {
     const peer = getClient(ws)
     const now = Date.now()
     if (!peer.id) {
-      if (peer.deadline < now || msg.type !== 'auth' || typeof msg.token !== 'string') return close(ws)
+      if (peer.deadline <= now) return close(ws, peer.request ? 4006 : 4010)
+      if (peer.request) return close(ws)
+      if (msg.type === 'request-return') return this.askToReturn(ws, msg.name)
+      if (msg.type !== 'auth' || typeof msg.token !== 'string') return close(ws)
       const id = Object.keys(this.data.keys).find((id) => this.data.keys[id] === msg.token)
       if (!id) return close(ws)
       const same = this.sockets().filter((s) => getClient(s)?.id === id)
@@ -227,6 +305,8 @@ export class Room extends DurableObject {
     ws.serializeAttachment(peer)
     if (peer.count > 40) return close(ws, 4008)
     if (peer.count > 25) return send(ws, { type: 'error', error: 'Slow down for a few seconds.' })
+    if (peer.id === 'host' && (msg.type === 'allow-return' || msg.type === 'deny-return'))
+      return this.decideReturn(ws, msg)
     try {
       const next = structuredClone(this.data)
       play(next.game, peer.id, msg, this.online())
@@ -240,10 +320,10 @@ export class Room extends DurableObject {
   }
   webSocketClose(ws) {
     close(ws, 1000)
-    if (getClient(ws)?.id) this.broadcast()
+    if (getClient(ws)?.id || getClient(ws)?.request) this.broadcast()
   }
   webSocketError(ws) {
     close(ws, 1011)
-    if (getClient(ws)?.id) this.broadcast()
+    if (getClient(ws)?.id || getClient(ws)?.request) this.broadcast()
   }
 }

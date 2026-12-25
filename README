@@ -12,6 +12,10 @@ Start with at least three players. The first to join judges first.
 After each reveal, the judge taps Done and the app automatically picks
 the next connected player in join order. Rejoining restores your place.
 
+Players can join mid-game. Open Join on the shared screen to show
+the QR code or share the link. New arrivals can vote while voting is
+open. When the results are in, they can play on the next card.
+
 The lobby and each round draw a new family illustration. Everyone in
 the room sees the same picture while the card is read. The room goes
 through all 16 pictures before reshuffling, even across replays.
@@ -36,10 +40,12 @@ the source tree. Keep Workers private-network bindings disabled.
 
 Privacy
 -------
-Anyone with the code can enter while the lobby is open. Check the roster
-before starting. Each browser keeps its room credential in local storage.
-Reopen the same room in that browser to reconnect. The shared screen
-cannot act as a player. Never mirror a private ballot.
+Anyone with the code can join an active room under a new name.
+Reopen the link in the same browser to reconnect automatically. On a
+different device or after clearing local storage, enter your original
+name and tap Ask to rejoin. The host should match the number on your
+phone before approving. Approval transfers your spot, cards and ballot,
+and signs the previous device out. Never mirror a private ballot.
 
 Room state lives in Cloudflare Durable Objects. Rooms expire after six
 hours without activity. Only include information you would share with

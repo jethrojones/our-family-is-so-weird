@@ -28,11 +28,23 @@ let selected = '',
   pendingExtra = ''
 let drafts = {}
 let attempts = 0
+let returning = null
+let memoryToken = null
+function remember(k, token) {
+  if (k === key) memoryToken = token
+  try {
+    if (token) localStorage.setItem(k, token)
+    else localStorage.removeItem(k)
+    return localStorage.getItem(k) === token
+  } catch {
+    return false
+  }
+}
 const tokenFor = (k) => {
   try {
-    return localStorage.getItem(k)
+    return localStorage.getItem(k) || memoryToken
   } catch {
-    return null
+    return memoryToken
   }
 }
 const all = () => [...state.players, ...state.extras]
@@ -94,6 +106,18 @@ function entry() {
     <form id="codeForm"><label for="code">Six characters on the shared screen</label>
     <input id="code" autocapitalize="characters" autocomplete="off" maxlength="6" required pattern="[a-zA-Z0-9]{6}" placeholder="ABC123">
     <button class="primary">Next ${buttonArrow}</button></form></section>`
+  if (returning) {
+    const label = esc(returning.name)
+    return `<section class="solo">${title('Room ' + code, 'Back as ' + label + '?')}
+      ${
+        returning.number
+          ? `<p>Show this number to the host to get your cards and your place back.</p>
+           <h2 class="return-number" role="status">${esc(returning.number)}</h2><p>Waiting for approval…</p>`
+          : `<p>${esc(returning.reason || 'That name is already in the game. Ask the host to let you back in, or pick another name.')}</p>
+           ${action('request-return', returning.waiting ? 'Connecting…' : 'Ask to rejoin', returning.waiting ? 'disabled' : '')}`
+      }
+      ${action('rename', 'Use a different name', '', 'link')}</section>`
+  }
   return `<section class="solo">${title('Room ' + code, 'Who’s playing?')}
   <form id="joinForm"><label for="name">Your name or nickname</label>
   <input id="name" autocomplete="off" autocapitalize="words" required maxlength="24" placeholder="Everyone calls me…">
@@ -101,6 +125,9 @@ function entry() {
   <p class="hint">Your name and any stories you share will be visible to this room.</p><a href="/?join=">Change room</a></section>`
 }
 function lost() {
+  if (valid && tokenFor(key))
+    return `<section class="solo">${title('Room ' + code, 'Let’s reconnect.')}<p>${esc(lastError)}</p>
+      ${action('retry-connection', 'Reconnect')} <a class="button alt" href="/">Back to start</a></section>`
   return `<section class="solo">${title('Room closed', 'Let’s regroup.')}<p>${esc(lastError || 'The room expired or this device doesn’t have the host key.')}</p><a class="button primary" href="/">Back to start</a></section>`
 }
 function badge(p) {
@@ -249,11 +276,25 @@ function finished() {
       .join('')}
     ${isHost() ? action('reset', 'Play again ' + buttonArrow) : '<p>Waiting for the host to play again.</p>'}`
 }
+function requests() {
+  if (!isHost() || !state.requests?.length) return ''
+  return state.requests
+    .map(({ request, player, number }) => {
+      const data = `data-id="${esc(request)}"`
+      return `<section id="return-${esc(request)}" class="return-request" role="region" aria-label="Rejoin request">
+      <p><strong>Let ${name(player)} back in?</strong> Match <b>${esc(number)}</b> on their phone.
+      This moves their place to that phone.</p>
+      <div>${action('allow-return', 'Let them in', data)}${action('deny-return', 'Decline', data, 'link')}</div></section>`
+    })
+    .join('')
+}
 function view() {
   if (!query.has('host') && !query.has('join')) return home()
   if (lastError) return lost()
   if (!state)
-    return !host && (!valid || !tokenFor(key)) ? entry() : `<p role="status">Connecting to the room…</p>`
+    return !host && (returning || !valid || !tokenFor(key))
+      ? entry()
+      : `<p role="status">Connecting to the room…</p>`
   const page = { lobby, ready, voting, tie, reveal, finished }[state.phase]()
   const shared = isHost() && state.phase !== 'lobby'
   const rescue = shared && state.phase !== 'finished' && who(state.judge)?.online === false
@@ -263,9 +304,15 @@ function view() {
       : `<section class="table ${shared ? 'shared' : ''}"><div class="round">${page}
     ${rescue ? action('pass', 'Judge offline · Pass the turn', '', 'alt') : ''}</div>
     ${state.phase !== 'finished' && (shared || state.phase === 'reveal') ? scoreboard() : ''}</section>`
-  return `${!connected ? '<p role="status" class="offline">Reconnecting…</p>' : ''}${content}`
+  return `${!connected ? '<p role="status" class="offline">Reconnecting…</p>' : ''}${requests()}${content}`
 }
 function render() {
+  $('invite').hidden = !host || !state || !qr
+  if (host && qr) {
+    $('invite-code').textContent = code
+    $('invite-room').textContent = code
+    if ($('invite-qr').getAttribute('src') !== qr) $('invite-qr').src = qr
+  }
   $('screen').hidden = !host || !document.documentElement.requestFullscreen
   morphdom($('game'), `<main id="game">${view()}</main>`, {
     onBeforeElUpdated: (a, b) =>
@@ -274,6 +321,15 @@ function render() {
 }
 
 function accept(next) {
+  if (
+    next.me === 'host' &&
+    next.requests?.length &&
+    next.requests[0].request !== state?.requests?.[0]?.request
+  ) {
+    $('invite-dialog').close()
+    $('rules').close()
+    window.scrollTo(0, 0)
+  }
   if (next.me === 'host' && next.spotlight !== state?.spotlight) window.scrollTo(0, 0)
   if (!state || state.round !== next.round || state.phase !== next.phase) {
     selected = next.mine?.target || ''
@@ -302,20 +358,42 @@ function accept(next) {
   delay = 750
   render()
 }
-function connect() {
+function stopSocket() {
   clearTimeout(retry)
-  const token = tokenFor(key)
-  if (!valid || !token) {
+  const old = socket
+  socket = null
+  old?.close()
+  connected = false
+}
+function connect(requestName = '') {
+  clearTimeout(retry)
+  let token = tokenFor(key)
+  if (!valid || (!token && !requestName)) {
     render()
     return
   }
   connected = false
   const ws = new WebSocket(location.origin.replace(/^http/, 'ws') + '/api/rooms/' + code + '/ws')
   socket = ws
-  ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', token }))
+  ws.onopen = () => {
+    if (socket !== ws) return ws.close()
+    ws.send(
+      JSON.stringify(requestName ? { type: 'request-return', name: requestName } : { type: 'auth', token }),
+    )
+  }
   ws.onmessage = (event) => {
     if (socket !== ws) return
     const msg = JSON.parse(event.data)
+    if (msg.type === 'waiting' && requestName && returning) {
+      returning.number = msg.number
+      render()
+    }
+    if (msg.type === 'restored' && requestName) {
+      token = msg.token
+      remember(key, token)
+      returning = null
+      requestName = ''
+    }
     if (msg.type === 'error') {
       pendingExtra = ''
       error(msg.error)
@@ -325,14 +403,37 @@ function connect() {
   ws.onclose = (event) => {
     if (socket !== ws) return
     connected = false
-    if (event.code === 4002) {
-      lastError = 'This seat is open on another screen. Close that tab and reload to resume here.'
+    if (requestName) {
+      const reason = {
+        4004: 'The host declined. Check your name or ask them to try again.',
+        4005: 'A request is already waiting. Check with the host, then try again.',
+        4006: 'The request timed out. Ask the host to watch the shared screen and try again.',
+      }
+      returning = {
+        name: requestName,
+        reason: reason[event.code] || 'Unable to reconnect. Check your room and try again.',
+      }
+    } else if (event.code === 4002) {
+      lastError = 'Your game is open on another screen. Reconnect here to resume.'
+    } else if (event.code === 4001 || event.code === 4003) {
+      const current = tokenFor(key)
+      state = null
+      if (current && current !== token) {
+        lastError = 'Your spot was restored in another tab. Reconnect to use it here.'
+        render()
+        return
+      }
+      remember(key, null)
+      if (host) lastError = 'This room is no longer available on this screen.'
+      else
+        error(
+          event.code === 4003
+            ? 'Your place moved to another phone.'
+            : 'Enter your name to rejoin, or check your room code.',
+        )
     } else if (!state && ++attempts >= 5) {
       lastError =
         'We couldn’t reconnect to this room. Check your connection and reload, or ask the host for a new code.'
-    } else if (event.code === 4001) {
-      localStorage.removeItem(key)
-      lastError = 'This room expired or you were removed. Join again with a fresh code.'
     } else {
       delay = Math.min(delay * 1.6, 10000)
       retry = setTimeout(connect, delay)
@@ -350,9 +451,20 @@ async function enter(path, data) {
       body: JSON.stringify(data),
     })
     const result = await res.json()
+    if (path && res.status === 409 && result.rejoin) {
+      returning = { name: result.name }
+      busy = false
+      render()
+      return
+    }
     if (!res.ok) throw new Error(result.error || 'Can’t open that room. Check your code.')
     const next = path ? 'join=' + code : 'host=' + result.code
-    localStorage.setItem('our-family-is-so-weird:' + next.replace('=', ':'), result.token)
+    if (!remember('our-family-is-so-weird:' + next.replace('=', ':'), result.token)) {
+      if (!path) throw new Error('Allow browser storage on this device to host a game.')
+      busy = false
+      connect()
+      return
+    }
     location.replace('/?' + next)
   } catch (e) {
     error(e.message)
@@ -404,16 +516,33 @@ $('game').addEventListener('click', async (e) => {
   if (!button) return
   const { action: a, id } = button.dataset
   switch (a) {
+    case 'retry-connection':
+      lastError = null
+      attempts = 0
+      stopSocket()
+      connect()
+      render()
+      break
+    case 'request-return':
+      if (!returning || returning.waiting) break
+      returning.waiting = true
+      render()
+      connect(returning.name)
+      break
+    case 'rename':
+      stopSocket()
+      returning = null
+      render()
+      $('name')?.focus()
+      break
+    case 'allow-return':
+    case 'deny-return':
+      send(a, { request: id })
+      break
     case 'host':
       return enter('', {})
     case 'copy':
-      try {
-        await navigator.clipboard.writeText(joinLink)
-        error('Join link copied.')
-      } catch {
-        window.prompt('Copy this link', joinLink)
-      }
-      break
+      return copyInvite()
     case 'remove':
       if (confirm('Remove ' + who(id).name + ' from this room?')) send(a, { id })
       break
@@ -461,6 +590,20 @@ $('game').addEventListener('click', async (e) => {
       break
   }
 })
+async function copyInvite() {
+  try {
+    await navigator.clipboard.writeText(joinLink)
+    if ($('invite-dialog').open) {
+      const button = $('invite-copy')
+      button.textContent = 'Link copied!'
+      setTimeout(() => (button.textContent = 'Copy join link'), 2000)
+    } else error('Join link copied.')
+  } catch {
+    window.prompt('Copy this link', joinLink)
+  }
+}
+$('invite').onclick = () => $('invite-dialog').showModal()
+$('invite-copy').onclick = copyInvite
 $('help').onclick = () => $('rules').showModal()
 $('screen').onclick = () =>
   (document.fullscreenElement
@@ -471,13 +614,14 @@ document.addEventListener(
   'fullscreenchange',
   () => ($('screen').textContent = document.fullscreenElement ? 'Exit full screen' : 'Full screen'),
 )
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && valid && tokenFor(key) && !lastError) {
-    const old = socket
+function resume() {
+  if (!document.hidden && valid && !returning && tokenFor(key) && !lastError) {
+    stopSocket()
     connect()
-    old?.close()
   }
-})
+}
+document.addEventListener('visibilitychange', resume)
+window.addEventListener('online', resume)
 window.addEventListener('pageshow', (event) => {
   if (event.persisted) location.reload()
 })

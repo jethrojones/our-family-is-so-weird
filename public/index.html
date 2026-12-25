@@ -13,9 +13,13 @@
   </head>
   <body>
     <header>
-      <a class="brand" href="/"><img src="/terrier.png" width="54" height="54" alt="" />Our Family Is So Weird</a>
+      <a class="brand" href="/"
+        ><img src="/terrier.png" width="54" height="54" alt="" />Our Family Is So Weird</a
+      >
       <div class="tools">
-        <button id="screen" hidden>Full screen</button><button id="help">How to play</button>
+        <button id="screen" hidden>Full screen</button
+        ><button id="invite" hidden>Join · <span id="invite-code"></span></button
+        ><button id="help">How to play</button>
       </div>
     </header>
     <main id="game">
@@ -35,6 +39,10 @@
           judges first.
         </li>
         <li>
+          Joining late? Tap Join on the shared screen and scan the code. Reopen the link in the same browser
+          to return. On another phone, use your original name and ask the host to let you back in.
+        </li>
+        <li>
           The judge reads a card from your deck. Everyone, even the judge, votes privately. Pick yourself,
           another player, or add a relative who isn’t here. A story is optional.
         </li>
@@ -51,6 +59,18 @@
         Use nicknames. Keep the room code within your group. Stories are shared with the whole room at reveal.
         Rooms expire after six hours of inactivity.
       </p>
+    </dialog>
+    <dialog id="invite-dialog" aria-label="Join this room">
+      <form method="dialog"><button class="close" aria-label="Close">×</button></form>
+      <p class="eyebrow">Join this room</p>
+      <h2>Scan to play</h2>
+      <img id="invite-qr" class="qr invite-qr" alt="Scan to join this room" />
+      <p class="invite-room-label">Room code <strong id="invite-room"></strong></p>
+      <p class="invite-instruction">
+        New here? Pick a name. Coming back on another phone? Use your original name and ask the host to
+        approve your return.
+      </p>
+      <button id="invite-copy" class="primary" type="button">Copy join link</button>
     </dialog>
     <div id="alert" role="alert" hidden></div>
   </body>

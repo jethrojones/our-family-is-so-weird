@@ -1,7 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { GameError, createGame, ensureFamily, joinGame, play, viewGame } from '../src/game.js'
+import {
+  GameError,
+  createGame,
+  ensureFamily,
+  findPlayerByName,
+  joinGame,
+  play,
+  viewGame,
+} from '../src/game.js'
 
 const names = ['Ava', 'Ben', 'Cat', 'Drew', 'Eli']
 
@@ -70,6 +78,99 @@ function assertPublicShape(state, game, online) {
 function family(game, me, online) {
   return viewGame(game, me, online).family
 }
+
+test('finds normalized active players, including offline players but not extras', () => {
+  const { game, ids, online } = room()
+
+  assert.equal(findPlayerByName(game, '  aVa  '), game.players[0])
+  assert.equal(findPlayerByName(game, 'BEN'), game.players[1])
+  assert.equal(findPlayerByName(game, 'Nobody'), undefined)
+
+  start(game, ids, online)
+  online.delete(ids[1])
+  open(game, ids[0], 'Name lookup', online)
+  act(game, ids[0], 'extra', { name: 'Uncle Lou' }, online)
+  assert.equal(findPlayerByName(game, 'uncle   lou'), undefined)
+
+  assert.throws(() => findPlayerByName(game, null), GameError)
+  assert.throws(() => findPlayerByName(game, 'x'.repeat(25)), GameError)
+})
+
+test('allows late players in every active phase without changing the round state', () => {
+  const { game, ids, online } = room()
+  start(game, ids, online)
+
+  const readyId = joinGame(game, 'Fay')
+  online.add(readyId)
+  assert.deepEqual(game.players.map((player) => player.id), [...ids, readyId])
+  assert.equal(game.judge, ids[0])
+  assert.equal(game.round, 1)
+
+  open(game, ids[0], 'Late join card', online)
+  act(game, ids[0], 'vote', { target: ids[1], story: 'old-story-0' }, online)
+  act(game, ids[1], 'vote', { target: ids[2], story: 'old-story-1' }, online)
+  act(game, ids[2], 'vote', { target: ids[1], story: 'old-story-2' }, online)
+
+  const votingId = joinGame(game, 'Gus')
+  online.add(votingId)
+  assert.equal(game.judge, ids[0])
+  assert.equal(game.round, 1)
+  assert.deepEqual(game.votes[ids[0]], { target: ids[1], story: 'old-story-0' })
+  assert.deepEqual(game.votes[ids[1]], { target: ids[2], story: 'old-story-1' })
+  assert.deepEqual(game.votes[ids[2]], { target: ids[1], story: 'old-story-2' })
+
+  act(game, votingId, 'vote', { target: ids[2], story: 'late-story' }, online)
+  const votingView = viewGame(game, votingId, online)
+  assert.deepEqual(votingView.mine, { target: ids[2], story: 'late-story' })
+  assert.deepEqual(votingView.voted, [ids[0], ids[1], ids[2], votingId])
+  assert.equal(JSON.stringify(votingView).includes('old-story-0'), false)
+
+  act(game, ids[0], 'reveal', {}, online)
+  assert.equal(game.phase, 'tie')
+  const votesBeforeTieJoin = structuredClone(game.votes)
+  const tieId = joinGame(game, 'Hank')
+  online.add(tieId)
+  assert.deepEqual(game.votes, votesBeforeTieJoin)
+  assert.equal(game.judge, ids[0])
+  assert.equal(game.round, 1)
+  assert.equal(viewGame(game, tieId, online).mine, null)
+  assert.ok(viewGame(game, tieId, online).results.every((result) => result.stories.length === 0))
+
+  act(game, ids[0], 'choose', { id: ids[1] }, online)
+  assert.equal(game.phase, 'reveal')
+  const winnerBeforeRevealJoin = game.winner
+  const scoresBeforeRevealJoin = game.players.map((player) => player.score)
+  const historyBeforeRevealJoin = structuredClone(game.history)
+  const revealId = joinGame(game, 'Ivy')
+  online.add(revealId)
+
+  assert.equal(game.winner, winnerBeforeRevealJoin)
+  assert.deepEqual(
+    game.players.map((player) => player.score),
+    [...scoresBeforeRevealJoin, 0],
+  )
+  assert.deepEqual(game.history, historyBeforeRevealJoin)
+  assert.deepEqual(game.players.map((player) => player.id), [...ids, readyId, votingId, tieId, revealId])
+  assert.deepEqual(viewGame(game, revealId, online).voted, Object.keys(votesBeforeTieJoin))
+  assert.equal(viewGame(game, revealId, online).mine, null)
+
+  act(game, ids[0], 'done', {}, online)
+  assert.equal(game.phase, 'ready')
+  assert.equal(game.round, 2)
+  assert.equal(game.judge, ids[1])
+})
+
+test('keeps duplicate-name and player-cap protection for late joins', () => {
+  const { game, ids, online } = room()
+  start(game, ids, online)
+  open(game, ids[0], 'Duplicate name card', online)
+  act(game, ids[0], 'extra', { name: 'Uncle Lou' }, online)
+
+  assert.throws(() => joinGame(game, 'uncle  lou'), GameError)
+  for (let index = game.players.length; index < 24; index++) joinGame(game, `Player ${index}`)
+  assert.equal(game.players.length, 24)
+  assert.throws(() => joinGame(game, 'One Too Many'), GameError)
+})
 
 test('starts a room in a lobby and exposes the public state shape', () => {
   const { game, online } = room(0)
@@ -297,6 +398,19 @@ test('finishes when a player reaches seven cards and resets to a fresh lobby', (
   assert.equal(game.winner, winner)
   assert.equal(game.players.find((player) => player.id === winner).score, 7)
 
+  const scoresBeforeReplayJoin = game.players.map((player) => player.score)
+  const replayId = joinGame(game, 'Fay')
+  online.add(replayId)
+  assert.equal(game.phase, 'finished')
+  assert.equal(game.round, 7)
+  assert.equal(game.winner, winner)
+  assert.deepEqual(
+    game.players.slice(0, ids.length).map((player) => player.score),
+    scoresBeforeReplayJoin,
+  )
+  assert.equal(game.players.at(-1).id, replayId)
+  assert.equal(game.players.at(-1).score, 0)
+
   const finished = viewGame(game, 'host', online)
   assertPublicShape(finished, game, online)
   assert.equal(finished.players.find((player) => player.id === winner).score, 7)
@@ -308,7 +422,7 @@ test('finishes when a player reaches seven cards and resets to a fresh lobby', (
   assert.equal(game.phase, 'lobby')
   assert.equal(game.round, 1)
   assert.equal(game.winner, null)
-  assert.equal(game.players.length, 3)
+  assert.equal(game.players.length, 4)
   assert.ok(game.players.every((player) => player.score === 0))
   assert.deepEqual(game.extras, [])
   assert.deepEqual(viewGame(game, 'host', online).voted, [])

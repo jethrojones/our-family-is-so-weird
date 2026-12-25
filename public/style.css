@@ -130,6 +130,9 @@ button:disabled {
   padding: 0.55rem 0.85rem;
   border-radius: 60px;
 }
+#invite {
+  white-space: nowrap;
+}
 .link {
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -520,6 +523,35 @@ ol li::marker {
 dialog p {
   font-size: 0.86rem;
 }
+#invite-dialog {
+  width: min(92%, 520px);
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+}
+#invite-dialog h2 {
+  padding-right: 2.5rem;
+}
+.invite-qr {
+  width: min(100%, 320px);
+  margin: 1rem auto 0.75rem;
+}
+.invite-room-label {
+  text-align: center;
+  margin: 0.25rem 0 0.9rem;
+}
+.invite-room-label strong {
+  display: block;
+  font: 700 clamp(2rem, 8vw, 3rem) var(--type);
+  letter-spacing: 0.1em;
+  line-height: 1;
+}
+.invite-instruction {
+  max-width: 35rem;
+  margin: 0.8rem 0 1rem;
+}
+#invite-copy {
+  width: 100%;
+}
 #alert,
 .offline {
   position: fixed;
@@ -579,6 +611,9 @@ dialog p {
   }
   .tools {
     gap: 0.25rem;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 0.15rem;
   }
   .tools button {
     font-size: 0.8rem;
@@ -737,4 +772,48 @@ article .link[aria-pressed='true'] {
 }
 cite {
   display: inline-block;
+}
+.return-request {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.8rem;
+  max-width: 1100px;
+  margin: 0 auto 1rem;
+  padding: 0.9rem 1.15rem;
+  background: var(--mint);
+  border: var(--line);
+  border-radius: 20px;
+}
+.return-request p {
+  margin: 0;
+  flex: 1 1 300px;
+}
+.return-request b,
+.return-number {
+  font: 700 1.5em var(--type);
+  letter-spacing: 0.08em;
+}
+.return-number {
+  font-size: 3.8rem;
+  margin-block: 1.2rem;
+}
+.return-request button {
+  font-size: 1rem;
+}
+.return-request .link {
+  margin-left: 0.45rem;
+}
+@media (max-width: 730px) {
+  header:has(#invite:not([hidden])) .brand {
+    font-size: 0;
+    gap: 0;
+  }
+  #invite-dialog {
+    padding: 1rem;
+  }
+  .invite-qr {
+    max-width: 36svh;
+  }
 }
